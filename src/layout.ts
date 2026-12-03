@@ -1,5 +1,6 @@
 import {
   App,
+  FileView,
   Platform,
   SplitDirection,
   WorkspaceItem,
@@ -45,6 +46,9 @@ function children(item: WorkspaceItem | null | undefined): WorkspaceItem[] {
 // Leaf types that are never tabs of a section: a blank "New tab" leaf (also what
 // the setup's placeholder is until it gets its view).
 const NOT_A_TAB = new Set(["empty", ""]);
+
+// Views that show one note and take it in their state.
+const FILE_VIEWS = new Set(["localgraph", "backlink", "outgoing-link"]);
 
 export interface SetUpResult {
   missing: string[]; // view types that are not available (plugin off or removed)
@@ -225,7 +229,12 @@ export class SidebarLayout {
         continue;
       }
       const source = this.findInSidebars(tab.type, group);
-      const state = source ? source.getViewState() : { type: tab.type };
+      // A new graph / links view starts on the open note; without it, it stays
+      // empty until the next note opens.
+      const file = this.currentNote();
+      const state = source
+        ? source.getViewState()
+        : { type: tab.type, state: file && FILE_VIEWS.has(tab.type) ? { file } : {} };
       source?.detach();
       const leaf =
         blank ??
@@ -235,21 +244,33 @@ export class SidebarLayout {
         );
       blank = null;
       await leaf.setViewState({ ...state, active: false });
-      if (!source && tab.type === "localgraph") await this.closeGraphControls(leaf);
+      if (!source && tab.type === "localgraph") await this.closeGraphControls(leaf, file);
       added.push(leaf);
     }
     blank?.detach(); // nothing could be placed in a new group
     return added;
   }
 
+  // The note in the editor. Not getActiveFile(): while the setup runs, the
+  // active pane can be a sidebar pane, and then that returns nothing.
+  private currentNote(): string | undefined {
+    const ws = this.app.workspace;
+    const view = ws.getMostRecentLeaf()?.view;
+    if (view instanceof FileView && view.file) return view.file.path;
+    return ws.getActiveFile()?.path;
+  }
+
   // A new local graph opens with its settings panel unfolded over the graph;
   // the card shows it folded (the cog in the corner), as after a first click.
-  private async closeGraphControls(leaf: WorkspaceLeaf) {
+  // `file`: the note it opened on; the state read back right after opening
+  // may not hold it yet, and writing that state back would empty the graph.
+  private async closeGraphControls(leaf: WorkspaceLeaf, file: string | undefined) {
     const vs = leaf.getViewState();
-    const options = (vs.state as { options?: Record<string, unknown> } | undefined)?.options;
-    if (!options || options.close !== false) return;
-    options.close = true;
-    await leaf.setViewState({ ...vs, active: false });
+    const state = (vs.state ?? {}) as { options?: Record<string, unknown>; file?: string };
+    if (!state.options || state.options.close !== false) return;
+    state.options.close = true;
+    if (file && !state.file) state.file = file;
+    await leaf.setViewState({ ...vs, state, active: false });
   }
 
   // New groups share the sidebar height equally, which cuts off a square graph
