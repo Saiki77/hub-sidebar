@@ -10,7 +10,9 @@
 
 /* === Outline: limit visible heading tiers ===================================
    Driven by a body class the plugin sets from its settings (default hub-tiers-2).
-   Counts NESTING DEPTH, not literal H1/H2 (Obsidian stores no heading level). */
+   Counts NESTING DEPTH, not literal H1/H2 (Obsidian stores no heading level).
+   hub-tiers-N hides every list nested deeper than N. Headings nest at most six
+   deep, so hub-tiers-6 shows all and needs no rule. */
 body.hub-tiers-1 [data-type="outline"] .tree-item-children {
   display: none;
 }
@@ -19,6 +21,21 @@ body.hub-tiers-2 [data-type="outline"] .tree-item-children > .tree-item > .tree-
 }
 body.hub-tiers-3 [data-type="outline"]
   .tree-item-children > .tree-item
+  > .tree-item-children > .tree-item
+  > .tree-item-children {
+  display: none;
+}
+body.hub-tiers-4 [data-type="outline"]
+  .tree-item-children > .tree-item
+  > .tree-item-children > .tree-item
+  > .tree-item-children > .tree-item
+  > .tree-item-children {
+  display: none;
+}
+body.hub-tiers-5 [data-type="outline"]
+  .tree-item-children > .tree-item
+  > .tree-item-children > .tree-item
+  > .tree-item-children > .tree-item
   > .tree-item-children > .tree-item
   > .tree-item-children {
   display: none;

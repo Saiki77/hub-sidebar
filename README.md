@@ -44,7 +44,7 @@ Type on an empty "New tab" page to find a note, then press Enter to open it. An 
 
 ### Also included
 
-- **Clean outline**: plain text, no chevrons or toolbar, 1 to 3 heading tiers.
+- **Clean outline**: plain text, no chevrons or toolbar, 1 to 6 heading tiers (6 = all).
 - **Borderless sidebar**: no hairlines; the divider line to the editor is optional.
 - **Center note on screen**: keeps the note in the middle of the window while the sidebars are open.
 - **Commands** (hotkeys welcome): set up the sidebar, next / previous card tab, toggle the right sidebar, plus an optional status-bar button.

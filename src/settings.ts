@@ -101,6 +101,8 @@ export function loadSettings(saved: Partial<HubSidebarSettings> | null): HubSide
     (t) => !s.cardTabs.some((c) => c.type === t.type),
   );
   if (s.switcherPlace !== "label") s.switcherPlace = "card";
+  const tiers = Math.round(Number(s.outlineTiers));
+  s.outlineTiers = tiers >= 1 && tiers <= 6 ? tiers : DEFAULT_SETTINGS.outlineTiers;
   // Own copies: a list pushed to later must never be the defaults' array.
   s.templateButtons = Array.isArray(saved?.templateButtons) ? [...saved.templateButtons] : [];
   return s;

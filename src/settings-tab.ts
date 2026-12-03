@@ -160,12 +160,19 @@ export class HubSidebarSettingTab extends PluginSettingTab {
           },
           {
             name: "Outline heading tiers",
-            desc: 'How many heading levels the outline ("On this page") shows. Counts nesting depth, not literal H1/H2.',
+            desc: 'How many heading levels the outline ("On this page") shows, up to all six. Counts nesting depth, not literal H1/H2.',
             aliases: ["depth", "levels", "on this page"],
             control: {
               type: "dropdown",
               key: "outlineTiers",
-              options: { "1": "1 tier", "2": "2 tiers", "3": "3 tiers" },
+              options: {
+                "1": "1 tier",
+                "2": "2 tiers",
+                "3": "3 tiers",
+                "4": "4 tiers",
+                "5": "5 tiers",
+                "6": "6 tiers (all)",
+              },
               defaultValue: String(DEFAULT_SETTINGS.outlineTiers),
             },
           },
