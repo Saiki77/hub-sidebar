@@ -22,6 +22,7 @@ export interface HubSidebarSettings {
   layoutSetUp: boolean; // the first-run setup ran (never repeated on its own)
 
   outlineTiers: number;
+  outlineFollow: boolean; // a long outline scrolls so the current heading stays in the middle
   showSwitcher: boolean;
   switcherPlace: SwitcherPlace; // on the card's top-right corner, or next to its label
   showLabels: boolean;
@@ -57,6 +58,7 @@ export const DEFAULT_SETTINGS: HubSidebarSettings = {
   belowTabs: defaultBelowTabs(),
   layoutSetUp: false,
   outlineTiers: 2,
+  outlineFollow: true,
   showSwitcher: true,
   switcherPlace: "card",
   showLabels: true,

@@ -15,6 +15,7 @@ import { LiveSection, SectionKind, SidebarLayout } from "./layout";
 import { leafType, viewIcon, viewLabel, viewName, ViewWithContent } from "./views";
 import { HubSidebarSettingTab } from "./settings-tab";
 import { WHATS_NEW_VERSION, WhatsNewModal, whatsNewSeen } from "./whatsnew";
+import { OutlineFollow } from "./outline-follow";
 
 // --- narrow types for undocumented-but-stable Obsidian internals ------------
 
@@ -25,7 +26,7 @@ interface CommunityPlugins {
 interface AppWithPlugins {
   plugins?: CommunityPlugins;
 }
-// The Templater plugin instance — only the bits we touch (its API is internal).
+// The Templater plugin instance: only the bits we touch (its API is internal).
 interface TemplaterPlugin {
   templater?: { append_template_to_active_file?: (file: TFile) => Promise<void> };
   settings?: { templates_folder?: string };
@@ -69,6 +70,7 @@ const LEAF_CLASSES = ["hub-leaf", "hub-card", "hub-below"];
 export default class HubSidebarPlugin extends Plugin {
   declare settings: HubSidebarSettings;
   layout!: SidebarLayout;
+  outlineFollow!: OutlineFollow;
   private settingTab: HubSidebarSettingTab | null = null;
 
   // `injectAll` is bound and reused as a listener; keep a stable reference.
@@ -100,6 +102,12 @@ export default class HubSidebarPlugin extends Plugin {
     // Saved data from an earlier start: an update (see whatsnew.ts).
     const hadData = !!saved && typeof saved === "object";
     this.layout = new SidebarLayout(this.app, () => this.settings);
+    this.outlineFollow = new OutlineFollow(
+      () => this.app.workspace.getLeavesOfType("outline"),
+      () => this.app.workspace.getLeavesOfType("markdown"),
+      () => this.settings.outlineTiers,
+      () => this.settings.outlineFollow,
+    );
     this.applyBodyClasses();
     this.settingTab = new HubSidebarSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
@@ -160,6 +168,19 @@ export default class HubSidebarPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("layout-change", this.boundRecompute));
     this.registerDomEvent(window, "resize", this.boundRecompute);
 
+    // The outline follows where you are (outline-follow.ts): editor scrolls
+    // (scroll events do not bubble, so listen in the capture phase), and the
+    // user's own scrolling of the outline, which pauses the following.
+    const doc = this.doc;
+    this.registerDomEvent(doc, "scroll", (e) => this.outlineFollow.onScroll(e.target), { capture: true, passive: true });
+    for (const type of ["wheel", "touchmove", "pointerdown"] as const) {
+      this.registerDomEvent(doc, type, (e) => this.outlineFollow.onUserScroll(e.target), { capture: true, passive: true });
+    }
+    // A note opened: center its current heading once the outline has updated.
+    this.registerEvent(
+      this.app.workspace.on("file-open", () => window.setTimeout(() => this.outlineFollow.centerAll(), 400)),
+    );
+
     this.app.workspace.onLayoutReady(() => void this.onReady(hadData));
   }
 
@@ -175,7 +196,7 @@ export default class HubSidebarPlugin extends Plugin {
     // once, so nobody has to drag panes into place by hand. The popup says it,
     // so its notice stays away then.
     if (!this.settings.layoutSetUp && !Platform.isMobile) await this.setUpLayout(false, popup);
-    if (popup) this.showWhatsNew();
+    if (popup) this.showWhatsNew(this.settings.whatsNewSeen || undefined);
     else if (!whatsNewSeen(this.settings.whatsNewSeen)) {
       // A fresh install (or the popup is off): nothing new to tell.
       this.settings.whatsNewSeen = WHATS_NEW_VERSION;
@@ -183,8 +204,11 @@ export default class HubSidebarPlugin extends Plugin {
     }
   }
 
-  showWhatsNew() {
+  // `seen`: the popup version seen before (an update shows only newer slides);
+  // none: all slides (the command and the settings action).
+  showWhatsNew(seen?: string) {
     new WhatsNewModal(this.app, {
+      seen,
       openSettings: () => this.openSettings(),
       // Seen as soon as it is on screen, so a quick close never shows it twice.
       onShown: () => {
@@ -212,6 +236,7 @@ export default class HubSidebarPlugin extends Plugin {
       this.centerRaf = null;
     }
     if (this.syncSaveTimer !== null) window.clearTimeout(this.syncSaveTimer);
+    this.outlineFollow?.detach();
     this.doc.body.classList.remove(...BODY_CLASSES);
     for (const v of BODY_VARS) this.doc.body.style.removeProperty(v);
     if (this.statusEl) {
@@ -348,6 +373,9 @@ export default class HubSidebarPlugin extends Plugin {
     this.applyGraphSizeAll();
     this.updateCenterOffset();
     this.fitCard();
+    if (this.outlineFollow && this.app.workspace.layoutReady) {
+      window.requestAnimationFrame(() => this.outlineFollow.centerAll());
+    }
   }
 
   // --- center-on-screen offset -------------------------------------------------
@@ -438,6 +466,7 @@ export default class HubSidebarPlugin extends Plugin {
   injectAll() {
     // setUp() moves many leaves; it decorates once when it is done.
     if (this.layout.building) return;
+    this.outlineFollow.attach();
     this.clearGroupMarkers();
     const ws = this.app.workspace;
 
@@ -618,7 +647,7 @@ export default class HubSidebarPlugin extends Plugin {
 
     if (this.settings.newTabSearch) this.buildNewTabSearch(host, leaf);
 
-    // The quote sits above the search box — prepended last so it lands first. The
+    // The quote sits above the search box, prepended last so it lands first. The
     // text goes in a span so a flex parent can centre it even when it overflows.
     const quoteText = this.settings.newTabQuote.trim();
     if (quoteText) {
@@ -820,7 +849,7 @@ export default class HubSidebarPlugin extends Plugin {
       return;
     }
     // Templater targets the workspace-active file, so make the note whose button
-    // was clicked active first — otherwise it could write to a different pane.
+    // was clicked active first, otherwise it could write to a different pane.
     this.app.workspace.setActiveLeaf(view.leaf, { focus: true });
     try {
       await append.call(engine, file);

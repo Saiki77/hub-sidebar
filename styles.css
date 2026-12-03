@@ -618,6 +618,10 @@ body.hub-center-screen
 .hub-whatsnew-dot.is-active {
   background: var(--interactive-accent);
 }
+.hub-whatsnew-footer.is-single .hub-whatsnew-dots,
+.hub-whatsnew-footer.is-single .hub-whatsnew-counter {
+  display: none;
+}
 .hub-whatsnew-counter {
   font-size: var(--font-ui-smaller);
   color: var(--text-faint);

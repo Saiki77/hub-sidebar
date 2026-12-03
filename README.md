@@ -30,6 +30,12 @@ Pick a view to add to the card or below it. A view that is open in a sidebar mov
 
 Choose the shape of the graph box; the card grows or shrinks with it. Set the space above and below the card and the outline.
 
+### An outline that follows you
+
+![A long note at the heading Diagonalization; in the sidebar the outline shows Diagonalization highlighted in its middle](docs/screenshots/follow.webp)
+
+When the outline is longer than its space, it scrolls by itself so the heading you are at stays in the middle: the cursor's heading, or the part of the note you scroll to.
+
 ### Settings with a live preview
 
 <p align="center"><img src="docs/screenshots/settings.webp" width="700" alt="The settings: a live preview of the sidebar, the Set up action, and the Card tabs and Below the card lists"></p>
@@ -44,7 +50,7 @@ Type on an empty "New tab" page to find a note, then press Enter to open it. An 
 
 ### Also included
 
-- **Clean outline**: plain text, no chevrons or toolbar, 1 to 6 heading tiers (6 = all).
+- **Clean outline**: plain text, no chevrons or toolbar, 1 to 6 heading tiers (6 = all), and it follows where you are (can be turned off).
 - **Borderless sidebar**: no hairlines; the divider line to the editor is optional.
 - **Center note on screen**: keeps the note in the middle of the window while the sidebars are open.
 - **Commands** (hotkeys welcome): set up the sidebar, next / previous card tab, toggle the right sidebar, plus an optional status-bar button.

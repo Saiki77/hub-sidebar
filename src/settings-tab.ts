@@ -131,6 +131,12 @@ export class HubSidebarSettingTab extends PluginSettingTab {
         heading: "Outline",
         items: [
           {
+            name: "Keep the current heading in the middle",
+            desc: "When the outline is longer than its space, it scrolls by itself so the heading you are at stays in the middle. In the editor that is the cursor's heading, or the part you scrolled to.",
+            aliases: ["follow", "scroll", "current heading", "auto scroll", "on this page"],
+            control: { type: "toggle", key: "outlineFollow", defaultValue: DEFAULT_SETTINGS.outlineFollow },
+          },
+          {
             name: "Space above the outline",
             desc: "Space above the section below the card (the outline), in pixels.",
             aliases: ["top padding", "gap", "margin", "on this page"],
