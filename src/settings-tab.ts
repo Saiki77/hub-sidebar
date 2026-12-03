@@ -264,6 +264,24 @@ export class HubSidebarSettingTab extends PluginSettingTab {
         ],
       },
       this.templateList(s.templateButtons.length),
+      {
+        type: "group",
+        heading: "Updates",
+        items: [
+          {
+            name: "Show what's new after updates",
+            desc: "After an update with new features, show a short popup about them once.",
+            aliases: ["whats new", "changelog", "release notes", "popup"],
+            control: { type: "toggle", key: "showWhatsNew", defaultValue: DEFAULT_SETTINGS.showWhatsNew },
+          },
+          {
+            name: "Show what's new",
+            desc: "Open the popup about the newest features now.",
+            aliases: ["whats new", "changelog", "release notes"],
+            action: () => this.plugin.showWhatsNew(),
+          },
+        ],
+      },
     ];
   }
 

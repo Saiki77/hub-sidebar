@@ -49,6 +49,7 @@ Type on an empty "New tab" page to find a note, then press Enter to open it. An 
 - **Center note on screen**: keeps the note in the middle of the window while the sidebars are open.
 - **Commands** (hotkeys welcome): set up the sidebar, next / previous card tab, toggle the right sidebar, plus an optional status-bar button.
 - **Templater buttons**: icon buttons in the note header that insert a chosen Templater template.
+- **What's new**: after an update with new features, a short popup shows them once (it can be turned off; the command "Show what's new" opens it again).
 
 ## Development
 
@@ -83,6 +84,7 @@ a GitHub release with `main.js`, `manifest.json`, and `styles.css`.
   tab groups; the listed views there get the frame and label.
 - Theme-agnostic (core selectors + CSS variables); tuned to sit well with the
   Minimal theme.
+- No network use: the pictures of the "What's new" popup ship inside `main.js`.
 - The pictures in this README are real captures of the plugin in Obsidian's
   light theme, with a small demo vault of linked notes.
 

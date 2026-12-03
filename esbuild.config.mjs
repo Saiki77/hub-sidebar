@@ -14,6 +14,9 @@ const ctx = await esbuild.context({
   treeShaking: true,
   minify: prod,
   logLevel: "info",
+  // The pictures of the "What's new" popup ship inside main.js (a release
+  // carries only main.js, manifest.json and styles.css; nothing loads online).
+  loader: { ".webp": "dataurl" },
 });
 
 // `node esbuild.config.mjs` (dev) watches with inline sourcemaps;

@@ -14,6 +14,7 @@ import { HubSidebarSettings, loadSettings } from "./settings";
 import { LiveSection, SectionKind, SidebarLayout } from "./layout";
 import { leafType, viewIcon, viewLabel, viewName, ViewWithContent } from "./views";
 import { HubSidebarSettingTab } from "./settings-tab";
+import { WHATS_NEW_VERSION, WhatsNewModal, whatsNewSeen } from "./whatsnew";
 
 // --- narrow types for undocumented-but-stable Obsidian internals ------------
 
@@ -96,11 +97,18 @@ export default class HubSidebarPlugin extends Plugin {
     // settings shape so the merge is type-safe (no `any` leaking through).
     const saved = (await this.loadData()) as Partial<HubSidebarSettings> | null;
     this.settings = loadSettings(saved);
+    // Saved data from an earlier start: an update (see whatsnew.ts).
+    const hadData = !!saved && typeof saved === "object";
     this.layout = new SidebarLayout(this.app, () => this.settings);
     this.applyBodyClasses();
     this.settingTab = new HubSidebarSettingTab(this.app, this);
     this.addSettingTab(this.settingTab);
 
+    this.addCommand({
+      id: "show-whats-new",
+      name: "Show what's new",
+      callback: () => this.showWhatsNew(),
+    });
     this.addCommand({
       id: "set-up-sidebar",
       name: "Set up the sidebar layout",
@@ -152,14 +160,50 @@ export default class HubSidebarPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("layout-change", this.boundRecompute));
     this.registerDomEvent(window, "resize", this.boundRecompute);
 
-    this.app.workspace.onLayoutReady(() => {
-      this.injectAll();
-      this.applyTemplateButtons();
-      this.updateCenterOffset();
-      // First start (a new install, or an update from 1.2.x): build the layout
-      // once, so nobody has to drag panes into place by hand.
-      if (!this.settings.layoutSetUp && !Platform.isMobile) void this.setUpLayout(false);
-    });
+    this.app.workspace.onLayoutReady(() => void this.onReady(hadData));
+  }
+
+  private async onReady(hadData: boolean) {
+    this.injectAll();
+    this.applyTemplateButtons();
+    this.updateCenterOffset();
+    // An update, read before the first setup changes the sidebar: saved data,
+    // or a local graph in the right sidebar (1.2.5 saved no data by default).
+    const updated = hadData || this.app.workspace.getLeavesOfType("localgraph").some((l) => l.getRoot() === this.app.workspace.rightSplit);
+    const popup = updated && this.settings.showWhatsNew && !whatsNewSeen(this.settings.whatsNewSeen);
+    // First start (a new install, or an update from 1.2.x): build the layout
+    // once, so nobody has to drag panes into place by hand. The popup says it,
+    // so its notice stays away then.
+    if (!this.settings.layoutSetUp && !Platform.isMobile) await this.setUpLayout(false, popup);
+    if (popup) this.showWhatsNew();
+    else if (!whatsNewSeen(this.settings.whatsNewSeen)) {
+      // A fresh install (or the popup is off): nothing new to tell.
+      this.settings.whatsNewSeen = WHATS_NEW_VERSION;
+      await this.saveData(this.settings).catch(() => {});
+    }
+  }
+
+  showWhatsNew() {
+    new WhatsNewModal(this.app, {
+      openSettings: () => this.openSettings(),
+      // Seen as soon as it is on screen, so a quick close never shows it twice.
+      onShown: () => {
+        if (whatsNewSeen(this.settings.whatsNewSeen)) return;
+        this.settings.whatsNewSeen = WHATS_NEW_VERSION;
+        void this.saveData(this.settings).catch(() => {});
+      },
+    }).open();
+  }
+
+  // Opens Settings → Hub Sidebar. `app.setting` is undocumented; best effort.
+  openSettings() {
+    const setting = (this.app as unknown as { setting?: { open(): void; openTabById(id: string): void } }).setting;
+    try {
+      setting?.open();
+      setting?.openTabById(this.manifest.id);
+    } catch {
+      /* the user opens it by hand */
+    }
   }
 
   onunload() {
@@ -206,7 +250,7 @@ export default class HubSidebarPlugin extends Plugin {
 
   // Builds the sidebar from the settings (see SidebarLayout.setUp). `fromUser`:
   // the command or the settings action, as opposed to the automatic first run.
-  async setUpLayout(fromUser: boolean) {
+  async setUpLayout(fromUser: boolean, quiet = false) {
     if (Platform.isMobile) {
       new Notice("Hub Sidebar: the layout setup works on desktop only. On mobile, the listed views get the card look.");
       return;
@@ -234,7 +278,7 @@ export default class HubSidebarPlugin extends Plugin {
           missing.map((t) => viewName(this.app, t)).join(", ") +
           ". Turn on the plugin that provides them.",
       );
-    } else if (first && !fromUser) {
+    } else if (first && !fromUser && !quiet) {
       new Notice(
         "Hub Sidebar set up the right sidebar: the graph card on top, the outline below. Change the tabs in its settings.",
         10000,

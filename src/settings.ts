@@ -40,6 +40,8 @@ export interface HubSidebarSettings {
   newTabQuoteStrength: number; // quote colour nudge from the background (% toward text)
   newTabSearchStrength: number; // search-box edge visibility (% toward text)
   templateButtons: TemplateButton[]; // header buttons that insert Templater templates
+  showWhatsNew: boolean; // show the "What's new" popup after an update
+  whatsNewSeen: string; // content version of the popup last shown ("" = never)
 }
 
 export function defaultCardTabs(): TabConfig[] {
@@ -73,6 +75,8 @@ export const DEFAULT_SETTINGS: HubSidebarSettings = {
   newTabQuoteStrength: 15,
   newTabSearchStrength: 9,
   templateButtons: [],
+  showWhatsNew: true,
+  whatsNewSeen: "",
 };
 
 function cleanTabs(value: unknown, fallback: TabConfig[]): TabConfig[] {
