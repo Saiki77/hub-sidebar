@@ -1,8 +1,8 @@
 {
   "id": "hub-sidebar",
   "name": "Hub Sidebar",
-  "version": "1.2.5",
-  "minAppVersion": "1.7.2",
+  "version": "1.2.6",
+  "minAppVersion": "1.13.0",
   "description": "Frame the local graph and outline in a clean, Publish-style right-sidebar card, with a one-click Graph / Incoming / Outgoing switcher.",
   "author": "Saiki77",
   "authorUrl": "https://github.com/Saiki77",

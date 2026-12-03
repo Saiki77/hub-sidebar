@@ -1,8 +1,8 @@
 /* =============================================================================
    Hub Sidebar — styles.css  (auto-loaded by the plugin)
    Publish-style right sidebar. Theme-agnostic: core selectors + core variables.
-   The plugin adds the real Graph/Incoming/Outgoing switcher and the section
-   labels; this file does the look. These overrides win on selector specificity
+   The plugin builds the sections (a framed card with a switcher for its tabs,
+   and a plain section below it) and adds the labels; this file does the look. These overrides win on selector specificity
    (the selectors are deliberately specific, 0,2,0+ vs core's 0,1,0 defaults) and
    plugin-after-theme load order, so no forced overrides are required.
    ============================================================================= */
@@ -55,24 +55,30 @@ body.hub-tiers-3 [data-type="outline"]
 [data-type="outline"] .view-content > .search-input-container {
   display: none;
 }
-/* hide the lone outline tab-header icon (keep the outline in its OWN group).
-   The plugin marks the enclosing tab group with .hub-tabs-outline so this needs
-   no parent-matching selector. */
-.workspace-split.mod-right-split
-  .workspace-tabs.hub-tabs-outline
-  > .workspace-tab-header-container {
+
+
+/* === Sections: the card and the section below it ============================
+   The plugin marks every leaf of a section: .hub-leaf + .hub-card (the framed
+   card) or .hub-below (plain, under the card), on the leaf element
+   (.workspace-leaf, a flex column). It puts the head row (.hub-head: label +
+   switcher) into that element, above the view's own element
+   (.workspace-leaf-content), which is the framed box. The tab group gets .hub-tabs
+   (+ -card / -below / -single). Any view type can be a tab, so nothing here
+   depends on [data-type] except the graph's sizing. */
+
+/* Hide the per-pane title bar (.view-header): the label replaces it. */
+.workspace-leaf.hub-leaf > .workspace-leaf-content > .view-header {
   display: none;
 }
 
-
-/* === Hide the per-pane title bar (.view-header) above each box ===============
-   The Minimal "show view header" option draws a header bar with the view title
-   and action icons directly above the content. We replace it with the plugin's
-   injected label, so hide it for our four panes (scoped — other panes keep it). */
-.workspace-leaf-content[data-type="localgraph"] > .view-header,
-.workspace-leaf-content[data-type="backlink"] > .view-header,
-.workspace-leaf-content[data-type="outgoing-link"] > .view-header,
-.workspace-leaf-content[data-type="outline"] > .view-header {
+/* Hide the tab icons above a section: always for a section with one tab, and
+   for all sections when "Hide sidebar tab bar" is on (the switcher replaces it). */
+.workspace-split.mod-right-split
+  .workspace-tabs.hub-tabs.hub-tabs-single
+  > .workspace-tab-header-container,
+body.hub-hide-tabbar .workspace-split.mod-right-split
+  .workspace-tabs.hub-tabs
+  > .workspace-tab-header-container {
   display: none;
 }
 
@@ -106,25 +112,17 @@ body:not(.hub-show-divider) .workspace > .workspace-leaf-resize-handle {
 }
 
 
-/* === Framed box: Graph + Backlinks + Outgoing share one frame ===============
-   IMPORTANT: the inset is done with PADDING ON THE PARENT (.workspace-leaf-
-   content), NOT margin on .view-content. Minimal/core force width:100% on
-   .view-content, which makes a margin overflow and get clipped on the right.
-   Padding on the parent shrinks the box that width:100% resolves against, so
-   the gap is honored on BOTH sides regardless of the theme. */
-.workspace-leaf-content[data-type="localgraph"],
-.workspace-leaf-content[data-type="backlink"],
-.workspace-leaf-content[data-type="outgoing-link"] {
+/* === The card: one rounded frame for every tab of the card ==================
+   The inset is PADDING ON THE LEAF ELEMENT, the frame is the view's own element
+   inside it. Padding (not margin) keeps the gap on both sides even where a theme
+   forces width: 100% on the view. */
+.workspace-leaf.hub-card {
   padding: var(--hub-top-pad, 16px) 16px 16px 16px;  /* top via setting */
   box-sizing: border-box;
 }
-.workspace-leaf-content[data-type="localgraph"] .view-content,
-.workspace-leaf-content[data-type="backlink"] .view-content,
-.workspace-leaf-content[data-type="outgoing-link"] .view-content {
-  position: relative;                 /* anchors the switcher + graph controls  */
-  margin: 0;
-  width: auto;
-  max-width: 100%;
+.workspace-leaf.hub-card > .workspace-leaf-content {
+  position: relative;
+  min-height: 0;
   box-sizing: border-box;
   border: 1px solid var(--background-modifier-border);
   border-radius: var(--radius-l);
@@ -132,25 +130,29 @@ body:not(.hub-show-divider) .workspace > .workspace-leaf-resize-handle {
   background-color: var(--background-primary);
 }
 
-/* Graph box shape: the plugin sets an explicit inline HEIGHT (= box width / the
-   "Graph box shape" ratio), because core grows the graph view to fill the pane
-   height (which would otherwise beat CSS aspect-ratio). The flex rule below stops
-   that growth so the inline height is honored. max-height guards a very tall ratio
-   from overflowing the pane. */
-.workspace-leaf-content[data-type="localgraph"] .view-content {
+/* Graph box shape: the plugin sets an explicit inline HEIGHT on the graph's
+   .view-content (= box width / the "Graph box shape" ratio), because core grows
+   the graph view to fill the pane height (which would otherwise beat CSS
+   aspect-ratio). The flex rules below stop that growth so the inline height is
+   honored. max-height guards a very tall ratio from overflowing the pane. */
+.workspace-leaf.hub-card > .workspace-leaf-content[data-type="localgraph"] {
+  flex: 0 0 auto;
+  height: auto;
+}
+.workspace-leaf.hub-card > .workspace-leaf-content[data-type="localgraph"] > .view-content {
   flex: 0 0 auto;
   max-height: 70vh;
 }
 
 /* Graph canvas fills + inherits the rounded corners. */
-.workspace-leaf-content[data-type="localgraph"] .view-content canvas {
+.workspace-leaf.hub-card > .workspace-leaf-content[data-type="localgraph"] canvas {
   display: block;
   border-radius: inherit;
 }
 
 /* Graph controls cog -> TOP-LEFT, so it never collides with the TOP-RIGHT
    switcher. Capped so an expanded panel scrolls inside the frame. */
-.workspace-leaf-content[data-type="localgraph"] .graph-controls {
+.workspace-leaf.hub-card > .workspace-leaf-content[data-type="localgraph"] .graph-controls {
   top: var(--size-4-2);
   inset-inline-start: var(--size-4-2);
   inset-inline-end: auto;
@@ -159,37 +161,66 @@ body:not(.hub-show-divider) .workspace > .workspace-leaf-resize-handle {
   overflow: auto;
 }
 
+/* With the switcher on the card, keep a view's own toolbar (backlinks, tags,
+   bookmarks: sort, collapse, ...) clear of it. */
+body:not(.hub-switcher-by-label) .workspace-leaf.hub-card > .workspace-leaf-content > .nav-header,
+body:not(.hub-switcher-by-label) .workspace-leaf.hub-card > .workspace-leaf-content > .view-content > .nav-header {
+  padding-inline-end: var(--hub-switcher-w, 0px);
+}
 
-/* === Section labels (injected by the plugin) =============================== */
-.hub-label {
+
+/* === The head row: label + switcher (injected by the plugin) ================ */
+.hub-head {
+  position: relative;
   flex: 0 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--size-4-2);
+  min-height: 0;
+}
+.hub-label {
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 0 4px 6px 2px;
   font-size: var(--font-ui-smaller);
   font-weight: var(--font-semibold);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   user-select: none;
 }
-/* the outline label has no parent padding, so give it a little breathing room */
-.workspace-leaf-content[data-type="outline"] > .hub-label {
-  padding-inline-start: var(--size-4-2);
-  padding-top: var(--size-4-2);
+/* the section below has no inset, so give its head a little room */
+.workspace-leaf.hub-below > .hub-head {
+  padding: var(--size-4-2) var(--size-4-2) 0;
 }
 
 
-/* === The switcher (injected by the plugin) ================================== */
+/* === The switcher ==========================================================
+   Default: on the card, floating in the top-right corner of the box (it hangs
+   below the head row, which ends exactly at the box's top edge). "Next to the
+   label" and every section below the card: in the head row, right-aligned. */
 .hub-switcher {
-  position: absolute;
-  z-index: 5;
-  top: 6px;
-  inset-inline-end: 6px;
   display: flex;
+  flex: 0 0 auto;
   gap: 2px;
   padding: 2px;
   border-radius: var(--radius-m);
   background: var(--background-secondary);
   box-shadow: none;
+}
+body:not(.hub-switcher-by-label) .hub-card > .hub-head > .hub-switcher {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 6px);
+  inset-inline-end: 6px;
+}
+body.hub-switcher-by-label .hub-head > .hub-switcher,
+.hub-below > .hub-head > .hub-switcher {
+  margin-inline-start: auto;
+  margin-bottom: 4px;
 }
 .hub-switcher-btn {
   display: flex;
@@ -216,51 +247,132 @@ body:not(.hub-show-divider) .workspace > .workspace-leaf-resize-handle {
   height: 16px;
 }
 
-/* Keep the backlink/outgoing panes' own header buttons clear of the switcher. */
-.workspace-leaf-content[data-type="backlink"] .view-content > .nav-header,
-.workspace-leaf-content[data-type="outgoing-link"] .view-content > .nav-header {
-  padding-inline-end: 88px;
-}
 
-
-/* === Optional: hide the row of tab icons above the box =======================
-   Gated by a body class the plugin sets from the "Hide sidebar tab bar" setting.
-   The plugin marks each hub tab group with .hub-tabs-host so this needs no
-   parent-matching selector. Heads-up: this also hides switching to any other tabs
-   in that same group (calendar, tags, etc.). */
-body.hub-hide-tabbar .workspace-split.mod-right-split
-  .workspace-tabs.hub-tabs-host
-  > .workspace-tab-header-container {
-  display: none;
+/* === Settings: the sidebar preview ===========================================
+   A small drawing of the right sidebar in the "Preview" row of the settings. */
+.hub-preview-setting {
+  align-items: flex-start;
 }
-
-
-/* === Settings: live preview of the "Graph box shape" ratio ================== */
-.hub-aspect-preview-wrap {
-  margin: 4px 0 18px;
+.hub-preview {
+  width: 200px;
+  text-align: start;
+  padding: 0 0 8px;
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  overflow: hidden;
 }
-.hub-aspect-preview-caption {
-  font-size: var(--font-ui-smaller);
-  color: var(--text-muted);
-  margin-bottom: 6px;
+.hub-preview-section {
+  padding: 8px 10px 6px;
 }
-.hub-aspect-preview {
-  width: 180px;
-  max-width: 100%;
-  aspect-ratio: 1;            /* overridden inline by the plugin */
-  max-height: 220px;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: var(--radius-l);
-  background: var(--background-primary);
+.hub-preview-head {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  min-height: 4px;
+}
+.hub-preview-label {
+  flex: 1 1 auto;
+  padding: 0 0 4px 1px;
+  font-size: 9px;
+  font-weight: var(--font-semibold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hub-preview-switcher {
+  display: flex;
+  gap: 1px;
+  padding: 1px;
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-hover);
+}
+.hub-preview:not(.hub-preview-by-label) .hub-preview-card .hub-preview-switcher {
+  position: absolute;
+  z-index: 1;
+  top: calc(100% + 4px);
+  right: 4px;
+}
+.hub-preview-by-label .hub-preview-switcher,
+.hub-preview-below .hub-preview-switcher {
+  margin-left: auto;
+  margin-bottom: 3px;
+}
+.hub-preview-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-}
-.hub-aspect-preview-dot {
   width: 14px;
   height: 14px;
+  border-radius: 3px;
+  color: var(--icon-color);
+  opacity: 0.7;
+}
+.hub-preview-btn.is-active {
+  color: var(--text-accent);
+  background: var(--background-modifier-active-hover, var(--background-modifier-hover));
+  opacity: 1;
+}
+.hub-preview-btn svg {
+  width: 10px;
+  height: 10px;
+}
+.hub-preview-box {
+  position: relative;
+  max-height: 260px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+}
+.hub-preview-box-list {
+  padding: 22px 8px 8px;
+}
+.hub-preview-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
+  background: var(--text-faint);
+}
+.hub-preview-dot.is-main {
+  left: calc(50% - 6px);
+  top: calc(50% - 6px);
+  width: 12px;
+  height: 12px;
   background: var(--interactive-accent);
+}
+.hub-preview-dot-0 { left: 25%; top: 30%; }
+.hub-preview-dot-1 { left: 70%; top: 28%; }
+.hub-preview-dot-2 { left: 30%; top: 72%; }
+.hub-preview-dot-3 { left: 68%; top: 66%; }
+.hub-preview-line {
+  height: 5px;
+  margin: 6px 0 0;
+  border-radius: 3px;
+  background: var(--background-modifier-border);
+}
+.hub-preview-line.is-indented {
+  margin-inline-start: 12px;
+  width: 60%;
+}
+.hub-preview-empty {
+  padding: 16px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  text-align: center;
+}
+.hub-setting-tab-icon {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-end: 8px;
+  color: var(--icon-color);
+}
+.hub-setting-tab-icon svg {
+  width: 16px;
+  height: 16px;
 }
 
 
@@ -333,6 +445,10 @@ body.hub-center-screen
 .hub-icon-suggestion-icon svg {
   width: 18px;
   height: 18px;
+}
+.hub-view-suggestion-where {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
 }
 
 

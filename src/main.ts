@@ -1,110 +1,27 @@
 import {
   Plugin,
-  PluginSettingTab,
-  Setting,
   setIcon,
   getIcon,
-  getIconIds,
   Notice,
-  App,
+  Platform,
   WorkspaceLeaf,
-  View,
   MarkdownView,
-  FuzzySuggestModal,
-  FuzzyMatch,
   TFile,
   normalizePath,
   prepareFuzzySearch,
 } from "obsidian";
-
-// --- settings ---------------------------------------------------------------
-
-export interface TemplateButton {
-  template: string; // vault path to the Templater template (.md)
-  icon: string; // icon id (built-in Lucide, or any plugin-registered icon)
-  tooltip: string; // hover label / aria-label for the header button
-}
-
-export interface HubSidebarSettings {
-  outlineTiers: number;
-  showSwitcher: boolean;
-  showLabels: boolean;
-  hideTabBar: boolean;
-  showVerticalDivider: boolean;
-  graphAspect: number; // width / height of the framed graph box (1 = square)
-  graphTopPad: number; // px of space above the framed box
-  centerOnScreen: boolean; // shift the editor column to the window center
-  sidebarRibbon: boolean; // show a ribbon icon that toggles the right sidebar
-  newTabSearch: boolean; // add a vault search field to the empty "New tab" page
-  newTabQuote: string; // optional faint quote shown large above the new-tab search
-  newTabQuoteSize: number; // quote font size (rem, the max before responsive shrink)
-  newTabQuoteStrength: number; // quote colour nudge from the background (% toward text)
-  newTabSearchStrength: number; // search-box edge visibility (% toward text)
-  templateButtons: TemplateButton[]; // header buttons that insert Templater templates
-}
-
-export const DEFAULT_SETTINGS: HubSidebarSettings = {
-  outlineTiers: 2,
-  showSwitcher: true,
-  showLabels: true,
-  hideTabBar: true,
-  showVerticalDivider: false,
-  graphAspect: 1,
-  graphTopPad: 16,
-  centerOnScreen: false,
-  sidebarRibbon: false,
-  newTabSearch: true,
-  newTabQuote: "",
-  newTabQuoteSize: 2.6,
-  newTabQuoteStrength: 15,
-  newTabSearchStrength: 9,
-  templateButtons: [],
-};
-
-// The three views the switcher rotates between. Icons are Lucide names.
-export interface SwitchType {
-  type: string;
-  icon: string;
-  label: string;
-}
-
-export const SWITCH_TYPES: SwitchType[] = [
-  { type: "localgraph", icon: "git-fork", label: "Local graph" },
-  { type: "backlink", icon: "arrow-down-left", label: "Incoming links (backlinks)" },
-  { type: "outgoing-link", icon: "arrow-up-right", label: "Outgoing links" },
-];
-
-export const HOST_TYPES: string[] = SWITCH_TYPES.map((s) => s.type);
-
-// Header text shown above each framed box / the outline (Publish-style labels).
-export const VIEW_LABELS: Record<string, string> = {
-  localgraph: "Interactive graph",
-  backlink: "Incoming links",
-  "outgoing-link": "Outgoing links",
-  outline: "On this page",
-};
+import { HubSidebarSettings, loadSettings } from "./settings";
+import { LiveSection, SectionKind, SidebarLayout } from "./layout";
+import { leafType, viewIcon, viewLabel, viewName, ViewWithContent } from "./views";
+import { HubSidebarSettingTab } from "./settings-tab";
 
 // --- narrow types for undocumented-but-stable Obsidian internals ------------
-
-interface InternalPlugin {
-  enabled?: boolean;
-  enable?: (reloadApp: boolean) => void;
-}
-
-interface InternalPlugins {
-  getPluginById?: (id: string) => InternalPlugin | undefined;
-  plugins?: Record<string, InternalPlugin | undefined>;
-}
-
-interface AppWithInternalPlugins extends App {
-  internalPlugins?: InternalPlugins;
-}
 
 // Community-plugin registry (undocumented but stable; not in the public App type).
 interface CommunityPlugins {
   getPlugin?: (id: string) => unknown;
 }
-interface AppWithPlugins extends App {
+interface AppWithPlugins {
   plugins?: CommunityPlugins;
 }
 // The Templater plugin instance — only the bits we touch (its API is internal).
@@ -113,15 +30,9 @@ interface TemplaterPlugin {
   settings?: { templates_folder?: string };
 }
 
-// `View` exposes contentEl/getViewType at runtime; type them narrowly here.
-interface ViewWithContent extends View {
-  contentEl: HTMLElement;
-  getViewType(): string;
-}
-
-// `containerEl` exists on a leaf at runtime but is not in the public type defs.
-interface LeafWithContainer extends WorkspaceLeaf {
-  containerEl: HTMLElement;
+// A tab group's element exists at runtime but is not in the public type defs.
+interface WithContainer {
+  containerEl?: HTMLElement;
 }
 
 const BODY_CLASSES = [
@@ -131,12 +42,18 @@ const BODY_CLASSES = [
   "hub-hide-tabbar",
   "hub-show-divider",
   "hub-center-screen",
+  "hub-switcher-by-label",
 ];
+
+const GROUP_CLASSES = ["hub-tabs", "hub-tabs-card", "hub-tabs-below", "hub-tabs-single"];
+const LEAF_CLASSES = ["hub-leaf", "hub-card", "hub-below"];
 
 // ---------------------------------------------------------------------------
 
 export default class HubSidebarPlugin extends Plugin {
   declare settings: HubSidebarSettings;
+  layout!: SidebarLayout;
+  private settingTab: HubSidebarSettingTab | null = null;
 
   // `injectAll` is bound and reused as a listener; keep a stable reference.
   private boundInjectAll!: () => void;
@@ -151,6 +68,9 @@ export default class HubSidebarPlugin extends Plugin {
   // Pending requestAnimationFrame handle for the debounced offset recompute.
   private centerRaf: number | null = null;
 
+  // Pending save after the tab lists followed a drag in the sidebar.
+  private syncSaveTimer: number | null = null;
+
   // The optional status-bar "toggle right sidebar" button, added/removed live as
   // the `sidebarRibbon` setting flips. Status bar, NOT ribbon, because Minimal's
   // "Hide ribbon" option hides ribbon icons entirely.
@@ -160,18 +80,37 @@ export default class HubSidebarPlugin extends Plugin {
     // `loadData()` is typed `Promise<any>`; narrow it to a partial of our
     // settings shape so the merge is type-safe (no `any` leaking through).
     const saved = (await this.loadData()) as Partial<HubSidebarSettings> | null;
-    this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
+    this.settings = loadSettings(saved);
+    this.layout = new SidebarLayout(this.app, () => this.settings);
     this.applyBodyClasses();
-    this.addSettingTab(new HubSidebarSettingTab(this.app, this));
+    this.settingTab = new HubSidebarSettingTab(this.app, this);
+    this.addSettingTab(this.settingTab);
 
-    // Best-effort: enable the core link plugins so morphing to backlink /
-    // outgoing-link works. Wrapped in try/catch because internalPlugins is
-    // undocumented and could change; failure here is non-fatal.
-    this.enableCore("backlink");
-    this.enableCore("outgoing-link");
-
-    // Feature 2: a command (palette + assignable hotkey) that toggles the right
-    // sidebar. Always registered; the optional ribbon is gated by a setting.
+    this.addCommand({
+      id: "set-up-sidebar",
+      name: "Set up the sidebar layout",
+      callback: () => void this.setUpLayout(true),
+    });
+    this.addCommand({
+      id: "next-card-tab",
+      name: "Show the next card tab",
+      checkCallback: (checking) => {
+        if (checking) return this.layout.resolve().some((s) => s.kind === "card" && s.leaves.length > 1);
+        this.layout.cycle(1);
+        return true;
+      },
+    });
+    this.addCommand({
+      id: "previous-card-tab",
+      name: "Show the previous card tab",
+      checkCallback: (checking) => {
+        if (checking) return this.layout.resolve().some((s) => s.kind === "card" && s.leaves.length > 1);
+        this.layout.cycle(-1);
+        return true;
+      },
+    });
+    // A command (palette + assignable hotkey) that toggles the right sidebar.
+    // Always registered; the optional status-bar button is gated by a setting.
     this.addCommand({
       id: "toggle-right-sidebar",
       name: "Toggle the right sidebar",
@@ -192,9 +131,8 @@ export default class HubSidebarPlugin extends Plugin {
     this.registerEvent(this.app.workspace.on("active-leaf-change", this.boundApplyTemplateButtons));
     this.registerEvent(this.app.workspace.on("file-open", this.boundApplyTemplateButtons));
 
-    // Feature 1: keep --hub-center-offset fresh. updateCenterOffset() early-
-    // returns when the feature is off, so these listeners cost nothing extra in
-    // the default (disabled) state.
+    // Keep --hub-center-offset fresh. updateCenterOffset() early-returns when the
+    // feature is off, so these listeners cost nothing extra in the default state.
     this.registerEvent(this.app.workspace.on("resize", this.boundRecompute));
     this.registerEvent(this.app.workspace.on("layout-change", this.boundRecompute));
     this.registerDomEvent(window, "resize", this.boundRecompute);
@@ -203,6 +141,9 @@ export default class HubSidebarPlugin extends Plugin {
       this.injectAll();
       this.applyTemplateButtons();
       this.updateCenterOffset();
+      // First start (a new install, or an update from 1.2.x): build the layout
+      // once, so nobody has to drag panes into place by hand.
+      if (!this.settings.layoutSetUp && !Platform.isMobile) void this.setUpLayout(false);
     });
   }
 
@@ -211,17 +152,24 @@ export default class HubSidebarPlugin extends Plugin {
       window.cancelAnimationFrame(this.centerRaf);
       this.centerRaf = null;
     }
+    if (this.syncSaveTimer !== null) window.clearTimeout(this.syncSaveTimer);
     activeDocument.body.classList.remove(...BODY_CLASSES);
-    activeDocument.body.style.removeProperty("--hub-graph-aspect");
-    activeDocument.body.style.removeProperty("--hub-center-offset");
-    activeDocument.body.style.removeProperty("--hub-quote-size");
-    activeDocument.body.style.removeProperty("--hub-quote-mix");
-    activeDocument.body.style.removeProperty("--hub-search-strength");
+    for (const v of [
+      "--hub-graph-aspect",
+      "--hub-top-pad",
+      "--hub-center-offset",
+      "--hub-quote-size",
+      "--hub-quote-mix",
+      "--hub-search-strength",
+    ]) {
+      activeDocument.body.style.removeProperty(v);
+    }
     if (this.statusEl) {
       this.statusEl.remove();
       this.statusEl = null;
     }
-    activeDocument.querySelectorAll(".hub-switcher, .hub-label").forEach((el) => el.remove());
+    activeDocument.querySelectorAll<HTMLElement>(".hub-leaf").forEach((el) => this.undecorate(el));
+    this.clearGroupMarkers();
     activeDocument
       .querySelectorAll(".hub-newtab-quote, .hub-newtab-search")
       .forEach((el) => el.remove());
@@ -231,30 +179,102 @@ export default class HubSidebarPlugin extends Plugin {
     this.app.workspace.getLeavesOfType("markdown").forEach((leaf) => {
       leaf.view.containerEl.querySelectorAll("[data-hub-tpl-btn]").forEach((el) => el.remove());
     });
-    this.clearTabGroupMarkers();
+  }
+
+  // --- the layout ------------------------------------------------------------
+
+  // Builds the sidebar from the settings (see SidebarLayout.setUp). `fromUser`:
+  // the command or the settings action, as opposed to the automatic first run.
+  async setUpLayout(fromUser: boolean) {
+    if (Platform.isMobile) {
+      new Notice("Hub Sidebar: the layout setup works on desktop only. On mobile, the listed views get the card look.");
+      return;
+    }
+    let missing: string[] = [];
+    try {
+      ({ missing } = await this.layout.setUp());
+    } catch (e) {
+      console.warn("[hub-sidebar] sidebar setup failed", e);
+      new Notice("Hub Sidebar: could not set up the sidebar (see console).");
+      return;
+    }
+    // Save the new layout now (not after Obsidian's usual delay), then the
+    // "set up" mark: a restart in between must not find the mark with the old
+    // layout, because the sections would then follow the old arrangement.
+    await this.saveLayoutNow();
+    const first = !this.settings.layoutSetUp;
+    this.settings.layoutSetUp = true;
+    await this.saveSettings();
+    this.settingTab?.update();
+    if (missing.length) {
+      new Notice(
+        "Hub Sidebar: these views are not available, so they are not in the sidebar: " +
+          missing.map((t) => viewName(this.app, t)).join(", ") +
+          ". Turn on the plugin that provides them.",
+      );
+    } else if (first && !fromUser) {
+      new Notice(
+        "Hub Sidebar set up the right sidebar: the graph card on top, the outline below. Change the tabs in its settings.",
+        10000,
+      );
+    }
+  }
+
+  async addTab(kind: SectionKind, type: string) {
+    const { missing } = await this.layout.addTab(kind, type);
+    await this.saveLayoutNow();
+    this.settings.layoutSetUp = true;
+    await this.saveSettings();
+    if (missing.length) {
+      new Notice(`Hub Sidebar: ${viewName(this.app, type)} is not available. Turn on its plugin.`);
+    }
+  }
+
+  async removeTab(kind: SectionKind, index: number) {
+    this.layout.removeTab(kind, index);
+    await this.saveSettings();
+  }
+
+  private async saveLayoutNow() {
+    try {
+      const save = this.app.workspace.requestSaveLayout;
+      save();
+      await save.run();
+    } catch (e) {
+      console.warn("[hub-sidebar] could not save the workspace layout", e);
+    }
+  }
+
+  // Shows one tab of a section. Looked up by type at click time, because setUp
+  // may have replaced the leaf a switcher button was made for.
+  async showTab(kind: SectionKind, type: string) {
+    const section = this.layout.resolve().find((s) => s.kind === kind);
+    const leaf = section?.leaves.find((l) => leafType(l) === type);
+    if (!leaf) return;
+    await this.app.workspace.revealLeaf(leaf); // also loads a deferred view
+    this.injectAll();
   }
 
   // --- body classes + CSS vars that drive the stylesheet ----------------------
   applyBodyClasses() {
-    activeDocument.body.classList.remove(...BODY_CLASSES);
-    activeDocument.body.classList.add("hub-tiers-" + this.settings.outlineTiers);
-    if (this.settings.hideTabBar) activeDocument.body.classList.add("hub-hide-tabbar");
-    if (this.settings.showVerticalDivider) activeDocument.body.classList.add("hub-show-divider");
-    if (this.settings.centerOnScreen) activeDocument.body.classList.add("hub-center-screen");
-    activeDocument.body.style.setProperty("--hub-graph-aspect", String(this.settings.graphAspect));
-    activeDocument.body.style.setProperty("--hub-top-pad", this.settings.graphTopPad + "px");
-    activeDocument.body.style.setProperty("--hub-quote-size", this.settings.newTabQuoteSize + "rem");
-    activeDocument.body.style.setProperty("--hub-quote-mix", this.settings.newTabQuoteStrength + "%");
-    activeDocument.body.style.setProperty(
-      "--hub-search-strength",
-      this.settings.newTabSearchStrength + "%",
-    );
+    const body = activeDocument.body;
+    body.classList.remove(...BODY_CLASSES);
+    body.classList.add("hub-tiers-" + this.settings.outlineTiers);
+    if (this.settings.hideTabBar) body.classList.add("hub-hide-tabbar");
+    if (this.settings.showVerticalDivider) body.classList.add("hub-show-divider");
+    if (this.settings.centerOnScreen) body.classList.add("hub-center-screen");
+    if (this.settings.switcherPlace === "label") body.classList.add("hub-switcher-by-label");
+    body.style.setProperty("--hub-graph-aspect", String(this.settings.graphAspect));
+    body.style.setProperty("--hub-top-pad", this.settings.graphTopPad + "px");
+    body.style.setProperty("--hub-quote-size", this.settings.newTabQuoteSize + "rem");
+    body.style.setProperty("--hub-quote-mix", this.settings.newTabQuoteStrength + "%");
+    body.style.setProperty("--hub-search-strength", this.settings.newTabSearchStrength + "%");
     // The class just turned on/off; make sure the offset + box size are current.
     this.applyGraphSizeAll();
     this.updateCenterOffset();
   }
 
-  // --- Feature 1: center-on-screen offset ------------------------------------
+  // --- center-on-screen offset -------------------------------------------------
   // Debounce bursts of resize events (e.g. dragging the sidebar handle) into a
   // single layout read + var write per animation frame.
   scheduleCenterOffset() {
@@ -283,12 +303,8 @@ export default class HubSidebarPlugin extends Plugin {
     const leftCollapsed = ws.leftSplit?.collapsed ?? true;
     const rightCollapsed = ws.rightSplit?.collapsed ?? true;
 
-    const leftEl = activeDocument.querySelector<HTMLElement>(
-      ".workspace-split.mod-left-split",
-    );
-    const rightEl = activeDocument.querySelector<HTMLElement>(
-      ".workspace-split.mod-right-split",
-    );
+    const leftEl = activeDocument.querySelector<HTMLElement>(".workspace-split.mod-left-split");
+    const rightEl = activeDocument.querySelector<HTMLElement>(".workspace-split.mod-right-split");
     const leftW = !leftCollapsed && leftEl ? leftEl.clientWidth : 0;
     const rightW = !rightCollapsed && rightEl ? rightEl.clientWidth : 0;
 
@@ -297,9 +313,7 @@ export default class HubSidebarPlugin extends Plugin {
     // Clamp to the root pane's free half-width using the live readable column.
     const root = activeDocument.querySelector<HTMLElement>(".workspace-split.mod-root");
     const paneW = root ? root.clientWidth : 0;
-    const sizer = root?.querySelector<HTMLElement>(
-      ".cm-sizer, .markdown-preview-sizer",
-    );
+    const sizer = root?.querySelector<HTMLElement>(".cm-sizer, .markdown-preview-sizer");
     const colW = sizer ? sizer.getBoundingClientRect().width : 0;
     const freeHalf = Math.max(0, (paneW - colW) / 2);
     offset = Math.max(-freeHalf, Math.min(freeHalf, offset));
@@ -308,8 +322,7 @@ export default class HubSidebarPlugin extends Plugin {
   }
 
   // Single writer for --hub-center-offset; rounds to a whole px and skips the
-  // DOM write when unchanged. Centralizing it also keeps the value off a string
-  // literal at the call site (the value is always derived, never a constant).
+  // DOM write when unchanged.
   writeCenterOffset(offset: number) {
     const px = Math.round(offset) + "px";
     if (activeDocument.body.style.getPropertyValue("--hub-center-offset") !== px) {
@@ -317,12 +330,12 @@ export default class HubSidebarPlugin extends Plugin {
     }
   }
 
-  // --- Feature 2: right-sidebar toggle + optional ribbon ----------------------
+  // --- right-sidebar toggle + optional status-bar button ----------------------
   toggleRightSidebar() {
     const right = this.app.workspace.rightSplit;
     if (!right) return;
     right.toggle();
-    // The pane width just changed; re-center immediately if Feature 1 is on.
+    // The pane width just changed; re-center immediately if that feature is on.
     this.updateCenterOffset();
   }
 
@@ -343,92 +356,179 @@ export default class HubSidebarPlugin extends Plugin {
     }
   }
 
-  enableCore(id: string) {
-    try {
-      const ip = (this.app as AppWithInternalPlugins).internalPlugins;
-      const p =
-        ip && (ip.getPluginById ? ip.getPluginById(id) : ip.plugins && ip.plugins[id]);
-      if (p && !p.enabled && typeof p.enable === "function") p.enable(false);
-    } catch {
-      /* non-fatal */
-    }
-  }
-
-  // --- label + switcher injection --------------------------------------------
+  // --- section decoration: labels, switchers, frames -------------------------
   injectAll() {
-    // Reset the tab-group markers; re-applied below. They let the stylesheet hide
-    // a group's tab bar without a :has() parent selector.
-    this.clearTabGroupMarkers();
+    // setUp() moves many leaves; it decorates once when it is done.
+    if (this.layout.building) return;
+    this.clearGroupMarkers();
+    const ws = this.app.workspace;
 
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      const view = leaf.view as ViewWithContent | undefined;
-      if (!view || typeof view.getViewType !== "function") return;
-      const type = view.getViewType();
-      const container = view.contentEl; // .view-content (the framed box)
+    // New-tab ("empty") views in the main area get the optional finder + quote.
+    ws.iterateAllLeaves((leaf) => {
+      if (leafType(leaf) !== "empty") return;
+      const root = leaf.getRoot();
+      if (root === ws.leftSplit || root === ws.rightSplit) return;
+      const container = (leaf.view as ViewWithContent).contentEl;
       if (!container) return;
-
-      // New-tab ("empty") views live in the main area, not the right sidebar, so
-      // handle the optional search field before the sidebar filter below.
-      if (type === "empty") {
-        if (this.settings.newTabSearch || this.settings.newTabQuote.trim()) {
-          this.ensureNewTabContent(container, leaf);
-        } else {
-          this.removeNewTabContent(container);
-        }
-        return;
-      }
-
-      if (!this.isInRightSidebar(leaf)) return;
-
-      const isHost = HOST_TYPES.indexOf(type) !== -1;
-      const isOutline = type === "outline";
-      if (!isHost && !isOutline) return;
-
-      // Mark the enclosing tab group so the stylesheet can hide its tab bar
-      // (outline: always; host views: when "Hide sidebar tab bar" is on).
-      const tabs = (leaf as LeafWithContainer).containerEl.closest(".workspace-tabs");
-      if (tabs) tabs.classList.add(isHost ? "hub-tabs-host" : "hub-tabs-outline");
-
-      // header label above the box / outline
-      if (this.settings.showLabels && VIEW_LABELS[type]) {
-        this.ensureLabel(container, VIEW_LABELS[type]);
+      if (this.settings.newTabSearch || this.settings.newTabQuote.trim()) {
+        this.ensureNewTabContent(container, leaf);
       } else {
-        this.removeLabel(container);
+        this.removeNewTabContent(container);
       }
+    });
 
-      // the Graph / Incoming / Outgoing switcher (host views only)
-      if (isHost && this.settings.showSwitcher) {
-        this.ensureSwitcher(leaf, container, type);
-      } else {
-        container.querySelectorAll(".hub-switcher").forEach((el) => el.remove());
+    const live = this.sections();
+    if (this.layout.syncFromWorkspace(live)) this.scheduleSyncSave();
+
+    const decorated = new Set<HTMLElement>();
+    for (const s of live) {
+      const groupEl = (s.group as WithContainer | null)?.containerEl;
+      if (groupEl) {
+        groupEl.classList.add("hub-tabs", s.kind === "card" ? "hub-tabs-card" : "hub-tabs-below");
+        if (s.leaves.length <= 1) groupEl.classList.add("hub-tabs-single");
       }
-
-      // explicit height for the graph box (the local graph only)
-      if (type === "localgraph") this.applyGraphSize(container);
+      for (const leaf of s.leaves) {
+        const el = this.decorateLeaf(leaf, s);
+        if (el) decorated.add(el);
+      }
+    }
+    // Leaves that left a section lose the frame, label and switcher.
+    activeDocument.querySelectorAll<HTMLElement>(".hub-leaf").forEach((el) => {
+      if (!decorated.has(el)) this.undecorate(el);
     });
   }
 
-  isInRightSidebar(leaf: WorkspaceLeaf): boolean {
-    let el: HTMLElement | null = (leaf as LeafWithContainer).containerEl;
-    while (el) {
-      if (el.classList && el.classList.contains("mod-right-split")) return true;
-      el = el.parentElement;
-    }
-    return false;
+  // The live sections. On mobile the sidebar is a drawer without tab groups:
+  // each listed view in it is shown framed and labelled on its own.
+  sections(): LiveSection[] {
+    if (!Platform.isMobile) return this.layout.resolve();
+    const out: LiveSection[] = [];
+    this.app.workspace.iterateAllLeaves((leaf) => {
+      if (leaf.getRoot() !== this.app.workspace.rightSplit) return;
+      const type = leafType(leaf);
+      for (const spec of this.layout.specs()) {
+        if (spec.tabs.some((t) => t.type === type)) {
+          out.push({ kind: spec.kind, tabs: spec.tabs, group: null, leaves: [leaf] });
+        }
+      }
+    });
+    return out;
   }
 
-  // Removes the .hub-tabs-host / .hub-tabs-outline markers from every tab group.
-  // injectAll() re-adds them for the current hub panes; onunload() leaves none.
-  clearTabGroupMarkers() {
+  private scheduleSyncSave() {
+    if (this.syncSaveTimer !== null) window.clearTimeout(this.syncSaveTimer);
+    this.syncSaveTimer = window.setTimeout(() => {
+      this.syncSaveTimer = null;
+      void this.saveData(this.settings).catch((e) => console.warn("[hub-sidebar] save failed", e));
+      this.settingTab?.update();
+    }, 500);
+  }
+
+  // Marks a leaf of a section. The leaf element (.workspace-leaf, a flex column)
+  // gets the head row (label + switcher) and the card's inset; the view's own
+  // element under it (.workspace-leaf-content) is the framed box. Views differ
+  // inside (a .view-content, or a toolbar and a list of their own), so the frame
+  // goes around the whole view, never around one of its parts.
+  decorateLeaf(leaf: WorkspaceLeaf, section: LiveSection): HTMLElement | null {
+    const box = leaf.view?.containerEl; // .workspace-leaf-content
+    const leafEl = (leaf as unknown as WithContainer).containerEl; // .workspace-leaf
+    if (!box || !leafEl || box.parentElement !== leafEl || leaf.isDeferred) return null;
+    leafEl.classList.remove(section.kind === "card" ? "hub-below" : "hub-card");
+    leafEl.classList.add("hub-leaf", section.kind === "card" ? "hub-card" : "hub-below");
+
+    const type = leafType(leaf);
+    const tab = section.tabs.find((t) => t.type === type);
+    const label = this.settings.showLabels
+      ? tab?.label?.trim() || viewLabel(this.app, type, leaf)
+      : "";
+    const tabs = this.settings.showSwitcher && section.leaves.length > 1 ? section.leaves : [];
+    this.ensureHead(leafEl, box, label, tabs, leaf, section);
+
+    // explicit height for the graph box (the local graph in the card only)
+    const content = (leaf.view as ViewWithContent).contentEl;
+    if (content) {
+      if (type === "localgraph" && section.kind === "card") this.applyGraphSize(content);
+      else this.clearGraphSize(content);
+    }
+    return leafEl;
+  }
+
+  undecorate(leafEl: HTMLElement) {
+    leafEl.classList.remove(...LEAF_CLASSES);
+    leafEl.querySelector(":scope > .hub-head")?.remove();
+    leafEl.style.removeProperty("--hub-switcher-w");
+    leafEl
+      .querySelectorAll<HTMLElement>(":scope > .workspace-leaf-content > .view-content")
+      .forEach((c) => this.clearGraphSize(c));
+  }
+
+  clearGroupMarkers() {
     activeDocument
-      .querySelectorAll(".workspace-tabs.hub-tabs-host, .workspace-tabs.hub-tabs-outline")
-      .forEach((el) => el.classList.remove("hub-tabs-host", "hub-tabs-outline"));
+      .querySelectorAll(".workspace-tabs.hub-tabs")
+      .forEach((el) => el.classList.remove(...GROUP_CLASSES));
+  }
+
+  // The row above the box: the label and the switcher (one button per tab).
+  // Rebuilt only when what it shows changes; each leaf of a section has its own
+  // row, and only the shown tab's row is visible.
+  ensureHead(
+    host: HTMLElement,
+    content: HTMLElement,
+    label: string,
+    tabs: WorkspaceLeaf[],
+    self: WorkspaceLeaf,
+    section: LiveSection,
+  ) {
+    let head = host.querySelector<HTMLElement>(":scope > .hub-head");
+    if (!label && !tabs.length) {
+      head?.remove();
+      host.style.removeProperty("--hub-switcher-w");
+      return;
+    }
+    const buttons = tabs.map((l) => {
+      const type = leafType(l);
+      const tab = section.tabs.find((t) => t.type === type);
+      const icon = tab?.icon && getIcon(tab.icon) ? tab.icon : viewIcon(type, l);
+      return {
+        type,
+        icon: getIcon(icon) ? icon : "layout-panel-top",
+        name: tab?.label?.trim() || viewName(this.app, type, l),
+        active: l === self,
+      };
+    });
+    const sig = JSON.stringify([section.kind, label, buttons]);
+    if (!head) head = createDiv({ cls: "hub-head" });
+    if (head.nextElementSibling !== content) host.insertBefore(head, content);
+    if (head.dataset.hubSig === sig) return;
+    head.dataset.hubSig = sig;
+    head.empty();
+    if (label) head.createDiv({ cls: "hub-label", text: label });
+    if (buttons.length) {
+      const bar = head.createDiv({ cls: "hub-switcher" });
+      for (const b of buttons) {
+        const btn = bar.createDiv({
+          cls: "hub-switcher-btn" + (b.active ? " is-active" : ""),
+          attr: { "aria-label": b.name, "data-tooltip-position": "bottom", "data-hub-type": b.type },
+        });
+        setIcon(btn, b.icon);
+        // plain listener: the node is removed with the view, so it cleans
+        // itself up without accumulating in the plugin's registry.
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          void this.showTab(section.kind, b.type);
+        });
+      }
+      // Lets the stylesheet keep list views' own header buttons clear of the
+      // switcher when it sits on the card.
+      host.style.setProperty("--hub-switcher-w", buttons.length * 26 + 16 + "px");
+    } else {
+      host.style.removeProperty("--hub-switcher-w");
+    }
   }
 
   // --- new-tab search field ---------------------------------------------------
-  // Injects a vault-search input into the empty "New tab" page. Enter runs the
-  // core global (full-text) search for the query, complementing the page's own
-  // "Go to file" (quick switcher) action.
+  // Injects a note finder (and an optional quote) into the empty "New tab" page.
   ensureNewTabContent(container: HTMLElement, leaf: WorkspaceLeaf) {
     // Idempotent across re-injection: check the whole view, since the content may
     // sit in .empty-state-container, .empty-state, or (fallback) the container.
@@ -580,17 +680,16 @@ export default class HubSidebarPlugin extends Plugin {
   // Focus the embedded search input when an empty tab becomes active, so opening a
   // new tab lets you type immediately. Best-effort; no-op if absent.
   focusNewTabSearch(leaf: WorkspaceLeaf | null) {
-    if (!leaf || !this.settings.newTabSearch) return;
-    const view = leaf.view as ViewWithContent | undefined;
-    if (!view || typeof view.getViewType !== "function" || view.getViewType() !== "empty") return;
-    const input = view.contentEl.querySelector<HTMLInputElement>(".hub-newtab-search-input");
+    if (!leaf || !this.settings.newTabSearch || leafType(leaf) !== "empty") return;
+    const contentEl = (leaf.view as ViewWithContent).contentEl;
+    const input = contentEl?.querySelector<HTMLInputElement>(".hub-newtab-search .prompt-input");
     if (input) window.setTimeout(() => input.focus(), 0);
   }
 
   // --- Templater template buttons ---------------------------------------------
   // Templater's API is internal/undocumented, so resolve + guard defensively.
   private templater(): TemplaterPlugin | undefined {
-    const tp = (this.app as AppWithPlugins).plugins?.getPlugin?.("templater-obsidian");
+    const tp = (this.app as unknown as AppWithPlugins).plugins?.getPlugin?.("templater-obsidian");
     return tp as TemplaterPlugin | undefined;
   }
 
@@ -654,77 +753,33 @@ export default class HubSidebarPlugin extends Plugin {
   }
 
   // --- graph box sizing -------------------------------------------------------
-  // Minimal forces the graph view to grow and fill the pane height, which beats
-  // CSS aspect-ratio. So set an explicit pixel height (= box width / chosen
+  // Some themes (Minimal) force the graph view to fill the pane height, which
+  // beats CSS aspect-ratio. So set an explicit pixel height (= box width / chosen
   // ratio) inline, which the theme can't override and which updates live.
   applyGraphSize(container: HTMLElement) {
     const w = container.clientWidth;
     if (w <= 0) return; // hidden/collapsed pane — re-sized when it becomes visible
     const aspect = this.settings.graphAspect || 1;
-    container.style.height = Math.round(w / aspect) + "px";
+    const h = Math.round(w / aspect) + "px";
+    if (container.style.height !== h) container.style.height = h;
+    container.dataset.hubSized = "1";
+  }
+
+  // Undo applyGraphSize (only a height this plugin set).
+  clearGraphSize(container: HTMLElement) {
+    if (!container.dataset.hubSized) return;
+    container.style.removeProperty("height");
+    delete container.dataset.hubSized;
   }
 
   applyGraphSizeAll() {
-    this.app.workspace.iterateAllLeaves((leaf) => {
-      const view = leaf.view as ViewWithContent | undefined;
-      if (!view || typeof view.getViewType !== "function") return;
-      if (view.getViewType() !== "localgraph") return;
-      if (!this.isInRightSidebar(leaf)) return;
-      if (view.contentEl) this.applyGraphSize(view.contentEl);
-    });
-  }
-
-  // Inserts/updates a header label as the sibling immediately before the
-  // framed `.view-content`, so it renders above the box (Publish-style).
-  ensureLabel(container: HTMLElement, text: string) {
-    const host = container.parentElement; // .workspace-leaf-content
-    if (!host) return;
-    let label = host.querySelector<HTMLElement>(":scope > .hub-label");
-    if (!label) label = createDiv({ cls: "hub-label" });
-    if (label.nextElementSibling !== container) host.insertBefore(label, container);
-    if (label.getText() !== text) label.setText(text);
-  }
-
-  removeLabel(container: HTMLElement) {
-    const host = container.parentElement;
-    host?.querySelector(":scope > .hub-label")?.remove();
-  }
-
-  ensureSwitcher(leaf: WorkspaceLeaf, container: HTMLElement, activeType: string) {
-    let bar = container.querySelector(":scope > .hub-switcher");
-    if (!bar) {
-      bar = container.createDiv({ cls: "hub-switcher" });
-      for (const s of SWITCH_TYPES) {
-        const btn = bar.createDiv({
-          cls: "hub-switcher-btn",
-          attr: { "aria-label": s.label, "data-switch-type": s.type },
-        });
-        setIcon(btn, s.icon);
-        // plain listener: the node is removed when the view is destroyed, so it
-        // cleans itself up without accumulating in the plugin's registry.
-        btn.addEventListener("click", (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          void this.switchLeaf(leaf, s.type);
-        });
+    if (!this.layout) return;
+    for (const s of this.sections()) {
+      if (s.kind !== "card") continue;
+      for (const leaf of s.leaves) {
+        const content = (leaf.view as ViewWithContent).contentEl;
+        if (leafType(leaf) === "localgraph" && content) this.applyGraphSize(content);
       }
-    }
-    bar.querySelectorAll(".hub-switcher-btn").forEach((b) => {
-      b.classList.toggle("is-active", b.getAttribute("data-switch-type") === activeType);
-    });
-  }
-
-  async switchLeaf(leaf: WorkspaceLeaf, type: string) {
-    try {
-      const file = this.app.workspace.getActiveFile();
-      const state =
-        type === "localgraph" && file instanceof TFile ? { file: file.path } : {};
-      await leaf.setViewState({ type, state, active: true });
-      void this.app.workspace.revealLeaf(leaf);
-    } catch {
-      new Notice(
-        'Hub Sidebar: could not switch view. Enable the "Backlinks" and "Outgoing Links" core plugins.',
-      );
     }
   }
 
@@ -737,349 +792,11 @@ export default class HubSidebarPlugin extends Plugin {
     }
     this.applyBodyClasses();
     this.syncToggleButton();
-    // clear stale labels/switchers, then re-inject per current settings
+    // clear the new-tab content, then re-inject per current settings
     activeDocument
-      .querySelectorAll(".hub-switcher, .hub-label, .hub-newtab-quote, .hub-newtab-search")
+      .querySelectorAll(".hub-newtab-quote, .hub-newtab-search")
       .forEach((el) => el.remove());
     this.injectAll();
     this.applyTemplateButtons();
-  }
-}
-
-export class HubSidebarSettingTab extends PluginSettingTab {
-  plugin: HubSidebarPlugin;
-
-  constructor(app: App, plugin: HubSidebarPlugin) {
-    super(app, plugin);
-    this.plugin = plugin;
-  }
-
-  display() {
-    const { containerEl } = this;
-    containerEl.empty();
-
-    new Setting(containerEl)
-      .setName("Outline heading tiers")
-      .setDesc(
-        'How many heading levels to show in the outline ("On this page"). Counts nesting depth, not literal H1/H2.',
-      )
-      .addDropdown((d) =>
-        d
-          .addOption("1", "1 tier")
-          .addOption("2", "2 tiers")
-          .addOption("3", "3 tiers")
-          .setValue(String(this.plugin.settings.outlineTiers))
-          .onChange(async (v) => {
-            this.plugin.settings.outlineTiers = parseInt(v, 10);
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("Show graph switcher")
-      .setDesc(
-        "Show the Graph / Incoming / Outgoing buttons in the top-right of the framed box.",
-      )
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.showSwitcher).onChange(async (v) => {
-          this.plugin.settings.showSwitcher = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("Show section labels")
-      .setDesc('The "Interactive graph" / "On this page" headers above each box.')
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.showLabels).onChange(async (v) => {
-          this.plugin.settings.showLabels = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("Hide sidebar tab bar")
-      .setDesc(
-        "Hide the row of tab icons above the graph box. Note: this also hides switching to any OTHER tabs sharing that group (calendar, tags, etc.).",
-      )
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.hideTabBar).onChange(async (v) => {
-          this.plugin.settings.hideTabBar = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("Show sidebar divider line")
-      .setDesc(
-        "Show the vertical divider line between the editor and the right sidebar. Off = the borderless Publish look.",
-      )
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.showVerticalDivider).onChange(async (v) => {
-          this.plugin.settings.showVerticalDivider = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    // --- graph box shape + live preview --------------------------------------
-    // Build the preview detached first so the slider's onChange can reference it,
-    // then append it BELOW the slider row.
-    const previewWrap = createDiv({ cls: "hub-aspect-preview-wrap" });
-    previewWrap.createDiv({ cls: "hub-aspect-preview-caption", text: "Preview" });
-    const preview = previewWrap.createDiv({ cls: "hub-aspect-preview" });
-    preview.createDiv({ cls: "hub-aspect-preview-dot" });
-    const applyAspect = (v: number) => preview.style.setProperty("aspect-ratio", String(v));
-    applyAspect(this.plugin.settings.graphAspect);
-
-    new Setting(containerEl)
-      .setName("Graph box shape")
-      .setDesc("Aspect ratio (width ÷ height) of the framed graph box. 1 = square, lower = taller, higher = wider.")
-      .addSlider((s) =>
-        s
-          .setLimits(0.6, 2, 0.05)
-          .setValue(this.plugin.settings.graphAspect)
-          .onChange(async (v) => {
-            this.plugin.settings.graphAspect = v;
-            applyAspect(v);
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    containerEl.appendChild(previewWrap);
-
-    new Setting(containerEl)
-      .setName("Graph box top padding")
-      .setDesc("Space above the framed box — how far down it sits, in pixels.")
-      .addSlider((s) =>
-        s
-          .setLimits(0, 48, 2)
-          .setValue(this.plugin.settings.graphTopPad)
-          .onChange(async (v) => {
-            this.plugin.settings.graphTopPad = v;
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("Center note on screen")
-      .setDesc(
-        "Shift the editor column so it stays centered in the window, compensating for the open sidebars. Best for a single editor pane; side-by-side splits and the line-number gutter are best-effort.",
-      )
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.centerOnScreen).onChange(async (v) => {
-          this.plugin.settings.centerOnScreen = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("Right sidebar toggle button")
-      .setDesc(
-        'Add a status-bar button that toggles the right sidebar. (It lives in the status bar, not the ribbon, since Minimal hides the ribbon.) The "Toggle the right sidebar" command — assignable to a hotkey — is always available regardless of this setting.',
-      )
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.sidebarRibbon).onChange(async (v) => {
-          this.plugin.settings.sidebarRibbon = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("New-tab search field")
-      .setDesc(
-        'Add a search box to the empty "New tab" page. Press Enter to run a full-text search of your vault (complements the page\'s built-in "Go to file" quick switcher).',
-      )
-      .addToggle((t) =>
-        t.setValue(this.plugin.settings.newTabSearch).onChange(async (v) => {
-          this.plugin.settings.newTabSearch = v;
-          await this.plugin.saveSettings();
-        }),
-      );
-
-    new Setting(containerEl)
-      .setName("New-tab quote")
-      .setDesc(
-        "A line shown large and faint above the new-tab search field. Leave empty for none.",
-      )
-      .addText((t) =>
-        t
-          .setPlaceholder("Don't delegate understanding")
-          .setValue(this.plugin.settings.newTabQuote)
-          .onChange(async (v) => {
-            this.plugin.settings.newTabQuote = v;
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("New-tab quote size")
-      .setDesc("Maximum font size of the quote; it shrinks to stay on one line on narrow windows.")
-      .addSlider((s) =>
-        s
-          .setLimits(1.4, 4, 0.1)
-          .setValue(this.plugin.settings.newTabQuoteSize)
-          .onChange(async (v) => {
-            this.plugin.settings.newTabQuoteSize = v;
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("New-tab quote strength")
-      .setDesc("How far the quote's colour is nudged from the background — higher is more visible.")
-      .addSlider((s) =>
-        s
-          .setLimits(4, 50, 1)
-          .setValue(this.plugin.settings.newTabQuoteStrength)
-          .onChange(async (v) => {
-            this.plugin.settings.newTabQuoteStrength = v;
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    new Setting(containerEl)
-      .setName("New-tab search box strength")
-      .setDesc("Visibility of the search box's edge against the page.")
-      .addSlider((s) =>
-        s
-          .setLimits(2, 30, 1)
-          .setValue(this.plugin.settings.newTabSearchStrength)
-          .onChange(async (v) => {
-            this.plugin.settings.newTabSearchStrength = v;
-            await this.plugin.saveSettings();
-          }),
-      );
-
-    this.displayTemplateButtons(containerEl);
-  }
-
-  displayTemplateButtons(containerEl: HTMLElement) {
-    new Setting(containerEl).setName("Templater template buttons").setHeading();
-    // Render into its own container so add/remove/pick can refresh just this list
-    // (without re-running the whole, now-deprecated, settings-tab display()).
-    const list = containerEl.createDiv();
-    this.renderTemplateButtons(list);
-  }
-
-  renderTemplateButtons(list: HTMLElement) {
-    list.empty();
-    new Setting(list)
-      .setDesc(
-        this.plugin.templaterAvailable()
-          ? "Each button shows in a note's header (next to the reading-view toggle) and inserts its template at the cursor. Pick a template, an icon, and a tooltip."
-          : "Install and enable the Templater community plugin to use these buttons.",
-      )
-      .addButton((b) =>
-        b
-          .setButtonText("Add button")
-          .setCta()
-          .onClick(async () => {
-            this.plugin.settings.templateButtons.push({
-              template: "",
-              icon: "file-plus",
-              tooltip: "",
-            });
-            await this.plugin.saveSettings();
-            this.renderTemplateButtons(list);
-          }),
-      );
-
-    this.plugin.settings.templateButtons.forEach((btn, i) => {
-      const file = btn.template
-        ? this.app.vault.getAbstractFileByPath(normalizePath(btn.template))
-        : null;
-      const tplLabel = file ? file.name : btn.template || "Choose template…";
-      const row = new Setting(list).setName("Button " + (i + 1));
-      row.addButton((b) =>
-        b
-          .setIcon(getIcon(btn.icon) ? btn.icon : "file-plus")
-          .setTooltip("Choose icon")
-          .onClick(() =>
-            new IconPickerModal(this.app, async (id) => {
-              this.plugin.settings.templateButtons[i].icon = id;
-              await this.plugin.saveSettings();
-              this.renderTemplateButtons(list);
-            }).open(),
-          ),
-      );
-      row.addButton((b) =>
-        b
-          .setButtonText(tplLabel)
-          .setTooltip("Choose template")
-          .onClick(() =>
-            new TemplatePickerModal(this.app, this.plugin.templateFiles(), async (f) => {
-              this.plugin.settings.templateButtons[i].template = f.path;
-              await this.plugin.saveSettings();
-              this.renderTemplateButtons(list);
-            }).open(),
-          ),
-      );
-      row.addText((t) =>
-        t
-          .setPlaceholder("Tooltip")
-          .setValue(btn.tooltip)
-          .onChange(async (v) => {
-            this.plugin.settings.templateButtons[i].tooltip = v;
-            await this.plugin.saveSettings();
-          }),
-      );
-      row.addExtraButton((b) =>
-        b
-          .setIcon("trash")
-          .setTooltip("Remove")
-          .onClick(async () => {
-            this.plugin.settings.templateButtons.splice(i, 1);
-            await this.plugin.saveSettings();
-            this.renderTemplateButtons(list);
-          }),
-      );
-    });
-  }
-}
-
-// Searchable picker over all registered icons (built-in Lucide + plugin-added).
-class IconPickerModal extends FuzzySuggestModal<string> {
-  constructor(
-    app: App,
-    private readonly onChoose: (id: string) => void | Promise<void>,
-  ) {
-    super(app);
-    this.setPlaceholder("Search icons…");
-  }
-  getItems(): string[] {
-    return getIconIds();
-  }
-  getItemText(id: string): string {
-    return id;
-  }
-  renderSuggestion(match: FuzzyMatch<string>, el: HTMLElement): void {
-    el.addClass("hub-icon-suggestion");
-    const ic = el.createSpan({ cls: "hub-icon-suggestion-icon" });
-    setIcon(ic, match.item);
-    el.createSpan({ text: match.item });
-  }
-  onChooseItem(id: string): void {
-    void this.onChoose(id);
-  }
-}
-
-// Searchable picker over the candidate template files.
-class TemplatePickerModal extends FuzzySuggestModal<TFile> {
-  constructor(
-    app: App,
-    private readonly files: TFile[],
-    private readonly onChoose: (file: TFile) => void | Promise<void>,
-  ) {
-    super(app);
-    this.setPlaceholder("Search templates…");
-  }
-  getItems(): TFile[] {
-    return this.files;
-  }
-  getItemText(file: TFile): string {
-    return file.path;
-  }
-  onChooseItem(file: TFile): void {
-    void this.onChoose(file);
   }
 }
