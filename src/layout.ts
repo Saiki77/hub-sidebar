@@ -270,7 +270,7 @@ export class SidebarLayout {
       const others = this.groups().filter((g) => g !== card?.group && g !== below?.group);
       const graph = card?.leaves[0] && leafType(card.leaves[0]) === "localgraph";
       // inset top + label row + box + inset bottom (+ a little air)
-      const need = s.graphTopPad + 28 + (width - 32) / (s.graphAspect || 1) + 16 + 8;
+      const need = s.graphTopPad + 28 + (width - 32) / (s.graphAspect || 1) + s.cardBottomPad + 8;
       const cardPct = card ? Math.min(75, Math.max(25, graph ? (need / height) * 100 : 45)) : 0;
       const rest = 100 - cardPct;
       const belowPct = below ? (others.length ? rest * 0.65 : rest) : 0;
@@ -283,6 +283,52 @@ export class SidebarLayout {
       split.recomputeChildrenDimensions?.();
     } catch {
       /* the default sizes stay */
+    }
+  }
+
+  // Makes the card's tab group exactly as tall as its graph box needs (inset
+  // above, label row, box, inset below), so "Graph box shape" and the spacing
+  // settings show in full and nothing is cut off. The other groups of the
+  // sidebar share the rest in their current proportions. Runs when a setting
+  // or the sidebar width changes. Internal API; best effort.
+  fitCard(): boolean {
+    try {
+      if (Platform.isMobile || this.app.workspace.rightSplit.collapsed) return false;
+      const card = this.resolve().find((x) => x.kind === "card");
+      const group = card?.group as unknown as ParentInternals | null;
+      const graph = card?.leaves.find((l) => leafType(l) === "localgraph");
+      const split = this.app.workspace.rightSplit as unknown as ParentInternals;
+      const siblings = children(this.app.workspace.rightSplit) as unknown as ParentInternals[];
+      if (!card || !group?.containerEl || !graph || siblings.length < 2) return false;
+      if (!siblings.includes(group)) return false; // nested split: leave it alone
+      const groupEl = group.containerEl;
+      const width = groupEl.clientWidth;
+      if (width < 80) return false;
+      const s = this.settings();
+      const header = groupEl.querySelector<HTMLElement>(":scope > .workspace-tab-header-container");
+      let head = 0;
+      groupEl.querySelectorAll<HTMLElement>(".workspace-leaf.hub-card > .hub-head").forEach((h) => {
+        head = Math.max(head, h.offsetHeight);
+      });
+      if (!head && s.showLabels) head = 22;
+      // box: inner width (16 px inset each side, 1 px border each side) / shape
+      const box = Math.min(Math.round((width - 34) / (s.graphAspect || 1)), window.innerHeight * 0.7) + 2;
+      const need = (header?.offsetHeight ?? 0) + s.graphTopPad + head + box + s.cardBottomPad;
+      const heights = siblings.map((c) => c.containerEl?.offsetHeight ?? 0);
+      const total = heights.reduce((a, b) => a + b, 0);
+      const mine = heights[siblings.indexOf(group)];
+      if (total < 100 || Math.abs(mine - need) <= 2) return false;
+      const cardPct = Math.min(90, Math.max(10, (need / total) * 100));
+      const rest = total - mine;
+      siblings.forEach((c, i) => {
+        const pct = c === group ? cardPct : rest > 0 ? (heights[i] / rest) * (100 - cardPct) : (100 - cardPct) / (siblings.length - 1);
+        c.setDimension?.(pct);
+      });
+      split.recomputeChildrenDimensions?.();
+      this.app.workspace.requestSaveLayout();
+      return true;
+    } catch {
+      return false;
     }
   }
 

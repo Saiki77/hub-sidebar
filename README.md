@@ -55,8 +55,9 @@ Incoming / Outgoing, or any sidebar view you add).
   to reorder, × to remove (closes the view), + to add a view from the picker.
   Per tab: your own label and switcher icon.
 - **Card**: switcher on/off and position (on the card or next to the label),
-  section labels, hide the sidebar tab bar, graph box shape, space above the card.
-- **Outline**: heading tiers.
+  section labels, hide the sidebar tab bar, graph box shape (the card's height
+  follows it), space above and below the card.
+- **Outline**: heading tiers, space above and below the outline.
 - **Window**: sidebar divider line, center note on screen, right-sidebar toggle button.
 - **New tab page**: note finder, search box strength, quote (size + strength).
 - **Templater buttons**: a list of header buttons (drag to reorder).

@@ -84,20 +84,23 @@ body.hub-hide-tabbar .workspace-split.mod-right-split
 
 
 /* === Right sidebar: remove hairline borders =================================
-   The VERTICAL divider between the editor and the right sidebar is toggleable
-   via the "Show sidebar divider line" setting (body.hub-show-divider keeps it).
-   The other hairlines (inter-pane handle, tab header, leaf) are always removed. */
+   The VERTICAL divider between the editor and the right sidebar is the sidebar's
+   own resize handle (its direct child); the "Show sidebar divider line" setting
+   keeps it (body.hub-show-divider). The other hairlines (handles between the tab
+   groups, tab header, leaf) are always removed. */
 body:not(.hub-show-divider) .workspace-split.mod-right-split,
 body:not(.hub-show-divider) .workspace .mod-right-split {
   border-inline-start: none;
   box-shadow: none;
 }
+body:not(.hub-show-divider) .workspace-split.mod-right-split > .workspace-leaf-resize-handle,
 body:not(.hub-show-divider) .workspace > .workspace-leaf-resize-handle {
   border: none;
   box-shadow: none;
   background-color: transparent;
 }
-.workspace-split.mod-right-split .workspace-leaf-resize-handle {
+.workspace-split.mod-right-split .workspace-tabs > .workspace-leaf-resize-handle,
+.workspace-split.mod-right-split .workspace-split > .workspace-leaf-resize-handle {
   border: none;
   box-shadow: none;
   background-color: transparent;
@@ -117,7 +120,8 @@ body:not(.hub-show-divider) .workspace > .workspace-leaf-resize-handle {
    inside it. Padding (not margin) keeps the gap on both sides even where a theme
    forces width: 100% on the view. */
 .workspace-leaf.hub-card {
-  padding: var(--hub-top-pad, 16px) 16px 16px 16px;  /* top via setting */
+  /* top and bottom via the spacing settings */
+  padding: var(--hub-top-pad, 16px) 16px var(--hub-card-bottom, 16px) 16px;
   box-sizing: border-box;
 }
 .workspace-leaf.hub-card > .workspace-leaf-content {
@@ -192,9 +196,14 @@ body:not(.hub-switcher-by-label) .workspace-leaf.hub-card > .workspace-leaf-cont
   text-overflow: ellipsis;
   user-select: none;
 }
-/* the section below has no inset, so give its head a little room */
+/* the section below the card: space above and below via the spacing settings */
+.workspace-leaf.hub-below {
+  padding-top: var(--hub-below-top, 8px);
+  padding-bottom: var(--hub-below-bottom, 0px);
+  box-sizing: border-box;
+}
 .workspace-leaf.hub-below > .hub-head {
-  padding: var(--size-4-2) var(--size-4-2) 0;
+  padding: 0 var(--size-4-2);
 }
 
 
@@ -262,7 +271,7 @@ body.hub-switcher-by-label .hub-head > .hub-switcher,
   overflow: hidden;
 }
 .hub-preview-section {
-  padding: 8px 10px 6px;
+  padding: 8px 10px;
 }
 .hub-preview-head {
   position: relative;

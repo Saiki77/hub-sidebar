@@ -45,6 +45,18 @@ const BODY_CLASSES = [
   "hub-switcher-by-label",
 ];
 
+const BODY_VARS = [
+  "--hub-graph-aspect",
+  "--hub-top-pad",
+  "--hub-card-bottom",
+  "--hub-below-top",
+  "--hub-below-bottom",
+  "--hub-center-offset",
+  "--hub-quote-size",
+  "--hub-quote-mix",
+  "--hub-search-strength",
+];
+
 const GROUP_CLASSES = ["hub-tabs", "hub-tabs-card", "hub-tabs-below", "hub-tabs-single"];
 const LEAF_CLASSES = ["hub-leaf", "hub-card", "hub-below"];
 
@@ -153,32 +165,38 @@ export default class HubSidebarPlugin extends Plugin {
       this.centerRaf = null;
     }
     if (this.syncSaveTimer !== null) window.clearTimeout(this.syncSaveTimer);
-    activeDocument.body.classList.remove(...BODY_CLASSES);
-    for (const v of [
-      "--hub-graph-aspect",
-      "--hub-top-pad",
-      "--hub-center-offset",
-      "--hub-quote-size",
-      "--hub-quote-mix",
-      "--hub-search-strength",
-    ]) {
-      activeDocument.body.style.removeProperty(v);
-    }
+    this.doc.body.classList.remove(...BODY_CLASSES);
+    for (const v of BODY_VARS) this.doc.body.style.removeProperty(v);
     if (this.statusEl) {
       this.statusEl.remove();
       this.statusEl = null;
     }
-    activeDocument.querySelectorAll<HTMLElement>(".hub-leaf").forEach((el) => this.undecorate(el));
+    this.doc.querySelectorAll<HTMLElement>(".hub-leaf").forEach((el) => this.undecorate(el));
     this.clearGroupMarkers();
-    activeDocument
-      .querySelectorAll(".hub-newtab-quote, .hub-newtab-search")
-      .forEach((el) => el.remove());
-    activeDocument
-      .querySelectorAll(".hub-newtab-active")
-      .forEach((el) => el.classList.remove("hub-newtab-active"));
+    for (const doc of this.allDocs()) {
+      doc.querySelectorAll(".hub-newtab-quote, .hub-newtab-search").forEach((el) => el.remove());
+      doc
+        .querySelectorAll(".hub-newtab-active")
+        .forEach((el) => el.classList.remove("hub-newtab-active"));
+    }
     this.app.workspace.getLeavesOfType("markdown").forEach((leaf) => {
       leaf.view.containerEl.querySelectorAll("[data-hub-tpl-btn]").forEach((el) => el.remove());
     });
+  }
+
+  // The main window's document: the sidebars, the body classes and the CSS
+  // variables live there. Not `activeDocument`: since Obsidian 1.15 the
+  // settings open in a window of their own, which is the active document while
+  // a setting changes.
+  get doc(): Document {
+    return this.app.workspace.rootSplit?.doc ?? activeDocument;
+  }
+
+  // Every open window's document (new-tab pages can sit in a popout window).
+  allDocs(): Set<Document> {
+    const docs = new Set<Document>([this.doc]);
+    this.app.workspace.iterateAllLeaves((leaf) => docs.add(leaf.view.containerEl.ownerDocument));
+    return docs;
   }
 
   // --- the layout ------------------------------------------------------------
@@ -201,6 +219,7 @@ export default class HubSidebarPlugin extends Plugin {
     // Save the new layout now (not after Obsidian's usual delay), then the
     // "set up" mark: a restart in between must not find the mark with the old
     // layout, because the sections would then follow the old arrangement.
+    window.requestAnimationFrame(() => this.fitCard());
     await this.saveLayoutNow();
     const first = !this.settings.layoutSetUp;
     this.settings.layoutSetUp = true;
@@ -218,6 +237,12 @@ export default class HubSidebarPlugin extends Plugin {
         10000,
       );
     }
+  }
+
+  // The card's height follows its graph box (see SidebarLayout.fitCard).
+  fitCard() {
+    if (!this.layout || !this.app.workspace.layoutReady || this.layout.building) return;
+    this.layout.fitCard();
   }
 
   async addTab(kind: SectionKind, type: string) {
@@ -257,7 +282,7 @@ export default class HubSidebarPlugin extends Plugin {
 
   // --- body classes + CSS vars that drive the stylesheet ----------------------
   applyBodyClasses() {
-    const body = activeDocument.body;
+    const body = this.doc.body;
     body.classList.remove(...BODY_CLASSES);
     body.classList.add("hub-tiers-" + this.settings.outlineTiers);
     if (this.settings.hideTabBar) body.classList.add("hub-hide-tabbar");
@@ -266,12 +291,16 @@ export default class HubSidebarPlugin extends Plugin {
     if (this.settings.switcherPlace === "label") body.classList.add("hub-switcher-by-label");
     body.style.setProperty("--hub-graph-aspect", String(this.settings.graphAspect));
     body.style.setProperty("--hub-top-pad", this.settings.graphTopPad + "px");
+    body.style.setProperty("--hub-card-bottom", this.settings.cardBottomPad + "px");
+    body.style.setProperty("--hub-below-top", this.settings.belowTopPad + "px");
+    body.style.setProperty("--hub-below-bottom", this.settings.belowBottomPad + "px");
     body.style.setProperty("--hub-quote-size", this.settings.newTabQuoteSize + "rem");
     body.style.setProperty("--hub-quote-mix", this.settings.newTabQuoteStrength + "%");
     body.style.setProperty("--hub-search-strength", this.settings.newTabSearchStrength + "%");
     // The class just turned on/off; make sure the offset + box size are current.
     this.applyGraphSizeAll();
     this.updateCenterOffset();
+    this.fitCard();
   }
 
   // --- center-on-screen offset -------------------------------------------------
@@ -283,6 +312,7 @@ export default class HubSidebarPlugin extends Plugin {
       this.centerRaf = null;
       this.applyGraphSizeAll();
       this.updateCenterOffset();
+      this.fitCard();
     });
   }
 
@@ -303,15 +333,15 @@ export default class HubSidebarPlugin extends Plugin {
     const leftCollapsed = ws.leftSplit?.collapsed ?? true;
     const rightCollapsed = ws.rightSplit?.collapsed ?? true;
 
-    const leftEl = activeDocument.querySelector<HTMLElement>(".workspace-split.mod-left-split");
-    const rightEl = activeDocument.querySelector<HTMLElement>(".workspace-split.mod-right-split");
+    const leftEl = this.doc.querySelector<HTMLElement>(".workspace-split.mod-left-split");
+    const rightEl = this.doc.querySelector<HTMLElement>(".workspace-split.mod-right-split");
     const leftW = !leftCollapsed && leftEl ? leftEl.clientWidth : 0;
     const rightW = !rightCollapsed && rightEl ? rightEl.clientWidth : 0;
 
     let offset = (rightW - leftW) / 2;
 
     // Clamp to the root pane's free half-width using the live readable column.
-    const root = activeDocument.querySelector<HTMLElement>(".workspace-split.mod-root");
+    const root = this.doc.querySelector<HTMLElement>(".workspace-split.mod-root");
     const paneW = root ? root.clientWidth : 0;
     const sizer = root?.querySelector<HTMLElement>(".cm-sizer, .markdown-preview-sizer");
     const colW = sizer ? sizer.getBoundingClientRect().width : 0;
@@ -325,8 +355,9 @@ export default class HubSidebarPlugin extends Plugin {
   // DOM write when unchanged.
   writeCenterOffset(offset: number) {
     const px = Math.round(offset) + "px";
-    if (activeDocument.body.style.getPropertyValue("--hub-center-offset") !== px) {
-      activeDocument.body.style.setProperty("--hub-center-offset", px);
+    const body = this.doc.body;
+    if (body.style.getPropertyValue("--hub-center-offset") !== px) {
+      body.style.setProperty("--hub-center-offset", px);
     }
   }
 
@@ -393,7 +424,7 @@ export default class HubSidebarPlugin extends Plugin {
       }
     }
     // Leaves that left a section lose the frame, label and switcher.
-    activeDocument.querySelectorAll<HTMLElement>(".hub-leaf").forEach((el) => {
+    this.doc.querySelectorAll<HTMLElement>(".hub-leaf").forEach((el) => {
       if (!decorated.has(el)) this.undecorate(el);
     });
   }
@@ -463,7 +494,7 @@ export default class HubSidebarPlugin extends Plugin {
   }
 
   clearGroupMarkers() {
-    activeDocument
+    this.doc
       .querySelectorAll(".workspace-tabs.hub-tabs")
       .forEach((el) => el.classList.remove(...GROUP_CLASSES));
   }
@@ -793,9 +824,9 @@ export default class HubSidebarPlugin extends Plugin {
     this.applyBodyClasses();
     this.syncToggleButton();
     // clear the new-tab content, then re-inject per current settings
-    activeDocument
-      .querySelectorAll(".hub-newtab-quote, .hub-newtab-search")
-      .forEach((el) => el.remove());
+    for (const doc of this.allDocs()) {
+      doc.querySelectorAll(".hub-newtab-quote, .hub-newtab-search").forEach((el) => el.remove());
+    }
     this.injectAll();
     this.applyTemplateButtons();
   }

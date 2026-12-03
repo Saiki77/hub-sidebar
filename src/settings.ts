@@ -29,6 +29,9 @@ export interface HubSidebarSettings {
   showVerticalDivider: boolean;
   graphAspect: number; // width / height of the framed graph box (1 = square)
   graphTopPad: number; // px of space above the framed box
+  cardBottomPad: number; // px of space below the framed box
+  belowTopPad: number; // px of space above the section below the card (the outline)
+  belowBottomPad: number; // px of space below that section
   centerOnScreen: boolean; // shift the editor column to the window center
   sidebarRibbon: boolean; // show a status-bar button that toggles the right sidebar
   newTabSearch: boolean; // add a note finder to the empty "New tab" page
@@ -59,6 +62,9 @@ export const DEFAULT_SETTINGS: HubSidebarSettings = {
   showVerticalDivider: false,
   graphAspect: 1,
   graphTopPad: 16,
+  cardBottomPad: 16,
+  belowTopPad: 8,
+  belowBottomPad: 0,
   centerOnScreen: false,
   sidebarRibbon: false,
   newTabSearch: true,

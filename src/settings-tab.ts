@@ -110,12 +110,54 @@ export class HubSidebarSettingTab extends PluginSettingTab {
               displayFormat: (v) => v + " px",
             },
           },
+          {
+            name: "Space below the card",
+            desc: "Space between the card and the section below it, in pixels.",
+            aliases: ["bottom padding", "gap", "margin"],
+            control: {
+              type: "slider",
+              key: "cardBottomPad",
+              min: 0,
+              max: 64,
+              step: 2,
+              defaultValue: DEFAULT_SETTINGS.cardBottomPad,
+              displayFormat: (v) => v + " px",
+            },
+          },
         ],
       },
       {
         type: "group",
         heading: "Outline",
         items: [
+          {
+            name: "Space above the outline",
+            desc: "Space above the section below the card (the outline), in pixels.",
+            aliases: ["top padding", "gap", "margin", "on this page"],
+            control: {
+              type: "slider",
+              key: "belowTopPad",
+              min: 0,
+              max: 64,
+              step: 2,
+              defaultValue: DEFAULT_SETTINGS.belowTopPad,
+              displayFormat: (v) => v + " px",
+            },
+          },
+          {
+            name: "Space below the outline",
+            desc: "Space under the section below the card (the outline), in pixels.",
+            aliases: ["bottom padding", "gap", "margin", "on this page"],
+            control: {
+              type: "slider",
+              key: "belowBottomPad",
+              min: 0,
+              max: 64,
+              step: 2,
+              defaultValue: DEFAULT_SETTINGS.belowBottomPad,
+              displayFormat: (v) => v + " px",
+            },
+          },
           {
             name: "Outline heading tiers",
             desc: 'How many heading levels the outline ("On this page") shows. Counts nesting depth, not literal H1/H2.',
@@ -436,7 +478,11 @@ export class HubSidebarSettingTab extends PluginSettingTab {
     const section = (kind: SectionKind, tabs: TabConfig[]) => {
       if (!tabs.length) return;
       const sec = el.createDiv({ cls: "hub-preview-section hub-preview-" + kind });
-      if (kind === "card") sec.style.setProperty("padding-top", Math.round(s.graphTopPad / 2) + "px");
+      // the spacing settings at half scale
+      const top = kind === "card" ? s.graphTopPad : s.belowTopPad;
+      const bottom = kind === "card" ? s.cardBottomPad : s.belowBottomPad;
+      sec.style.setProperty("padding-top", Math.round(top / 2) + "px");
+      sec.style.setProperty("padding-bottom", Math.round(bottom / 2) + "px");
       const first = tabs[0];
       const label = first.label?.trim() || CORE_VIEWS[first.type]?.label || viewName(this.app, first.type);
       const switcher = s.showSwitcher && tabs.length > 1;
